@@ -70,6 +70,8 @@ final class AppModel {
     private var lastCalendarRead = Date.distantPast
     /// How many of today's meetings' starts and ends have passed: when it changes, so do their places in the menu.
     private var boundariesPassed = 0
+    /// Asleep through a sleeping Mac's brief background wakes too, in which no meeting is started.
+    private var screensAreAsleep = CGDisplayIsAsleep(CGMainDisplayID()) != 0
     private var observers: [any NSObjectProtocol] = []
     /// Played with each warning, as `record-meetings` does: one of macOS's own sounds, softly.
     private let chime: NSSound? = {
@@ -97,6 +99,14 @@ final class AppModel {
         // A Mac that slept through a meeting's start records it on waking; the calendar may have changed meanwhile.
         observe(NSWorkspace.didWakeNotification, on: NSWorkspace.shared.notificationCenter) { model, _ in
             model.readCalendar()
+        }
+        for (name, asleep) in [
+            (NSWorkspace.screensDidSleepNotification, true), (NSWorkspace.screensDidWakeNotification, false),
+        ] {
+            observe(name, on: NSWorkspace.shared.notificationCenter) { model, _ in
+                model.screensAreAsleep = asleep
+                if !asleep { model.readCalendar() }
+            }
         }
         // On opening the menu, the elapsed time as of now, not of when it was last open.
         for (name, opens) in [(NSMenu.didBeginTrackingNotification, true), (NSMenu.didEndTrackingNotification, false)] {
@@ -349,7 +359,7 @@ extension AppModel {
     }
 
     /// Every second: warns of the meetings about to start, and starts recording the next one once it has started, if
-    /// nothing is being recorded and that is on. Reads the calendar again every minute.
+    /// nothing is being recorded, the screens are awake and that is on. Reads the calendar again every minute.
     private func tick() {
         now = Date()
         if now.timeIntervalSince(lastCalendarRead) >= 60 { return readCalendar() }
@@ -373,7 +383,7 @@ extension AppModel {
             chime?.play()
         }
         let excludedFromStart = recordedMeetings.union(skippedMeetings)
-        if AppSettings.recordsAutomatically, !isRecording,
+        if AppSettings.recordsAutomatically, !isRecording, !screensAreAsleep,
             let next = MeetingSchedule.next(in: todaysMeetings, excluding: excludedFromStart, now: now),
             next.start <= now
         {

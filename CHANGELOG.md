@@ -4,6 +4,11 @@ Each release's notes on GitHub come from its section here (see `.github/workflow
 
 ## Unreleased
 
+### TotalRecall.app
+
+- Fixed: a Mac asleep through a meeting started recording it in one of its brief background wakes, and went on
+  recording, into that meeting's folder, once woken hours later. Meetings now start only while the screen is awake.
+
 ## 0.7.0
 
 ### transcribe
