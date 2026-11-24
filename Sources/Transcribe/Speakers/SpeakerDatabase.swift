@@ -280,7 +280,7 @@ extension SpeakerDatabase {
         }
     }
 
-    private func addPerson(createdAt: Date) throws -> Int {
+    func addPerson(createdAt: Date) throws -> Int {
         try sqlite.execute("INSERT INTO people (created_at) VALUES (?)", [.real(createdAt.timeIntervalSince1970)])
         return sqlite.lastInsertedID
     }

@@ -6,8 +6,8 @@ import Transcribe
 import os
 
 /// The people Identify Speakers remembers, for the People tab of Settings: who they are, how long each was heard, and
-/// their clips; renaming, merging and forgetting them; and playing and forgetting their clips. Read afresh whenever the tab
-/// appears and after every change, as a recording going on adds people as it hears them.
+/// their clips; renaming, merging and forgetting them; and playing, moving and forgetting their clips. Read afresh
+/// whenever the tab appears and after every change, as a recording going on adds people as it hears them.
 @MainActor @Observable
 final class People {
     /// Someone, with what the tab shows of them.
@@ -41,6 +41,9 @@ final class People {
     var playing: Int? { player.person }
     var playingClip: Int? { player.clip }
 
+    /// Each clip's print, and how each person's clips sound together, from the last time everyone was read.
+    @ObservationIgnored private var clipPrints: [Int: [Float]] = [:]
+    @ObservationIgnored private var clipCenters: [Int: [Float]] = [:]
     @ObservationIgnored private var database: SpeakerDatabase?
     @ObservationIgnored private let log = Log.speakers
     private let player = ClipPlayer()
@@ -53,6 +56,8 @@ final class People {
             let clipPrints = try $0.clipPrints()
             let odd = SpeakerDatabase.oddClips(clipPrints).mapValues { Int(($0 * 100).rounded()) }
             let personOf = Dictionary(uniqueKeysWithValues: clipPrints.map { ($0.id, $0.person) })
+            self.clipPrints = Dictionary(uniqueKeysWithValues: clipPrints.map { ($0.id, $0.print) })
+            clipCenters = SpeakerDatabase.clipCenters(clipPrints)
             entries = people.map { person in
                 Entry(
                     person: person,
@@ -91,6 +96,26 @@ final class People {
 
     func merge(_ person: Int, into target: Int) {
         change { try $0.merge(person, into: target) }
+    }
+
+    /// How alike a clip sounds to `person`, as a distance: to their clips together, or, with none, their voices; nil
+    /// when the clip has no print, or they have nothing to compare it with.
+    func distance(ofClip clip: Int, to person: Int) -> Float? {
+        guard let print = clipPrints[clip] else { return nil }
+        if let center = clipCenters[person] { return voiceDistance(print, center) }
+        return entries.first { $0.id == person }?.voices.map { voiceDistance(print, $0.print) }.min()
+    }
+
+    /// How alike a clip sounds to `person`, in percent, as `similarity` tells of two people.
+    func similarity(ofClip clip: Int, to person: Int) -> Int? {
+        distance(ofClip: clip, to: person).map { Int((max(0, min(1, 1 - $0)) * 100).rounded()) }
+    }
+
+    /// Gives one of someone's clips to who it is, `person`, or, with nil, to someone new: a clip of someone else,
+    /// merged in by mistake, or taken for them on a call. Whoever it is taken from then sounds like their clips left.
+    func moveClip(_ clip: Int, to person: Int?) {
+        if playingClip == clip { player.stop() }
+        change { _ = try $0.moveClip(clip, to: person) }
     }
 
     /// Takes out one of someone's clips, such as one of someone else merged in by mistake.

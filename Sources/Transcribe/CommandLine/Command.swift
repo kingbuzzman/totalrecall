@@ -5,7 +5,8 @@ let usage = """
     usage: transcribe [--language LANG] [--mix] [--identify-speakers] [--force] <audio-file> [<text-file>]
            transcribe [--language LANG] [--mix] [--identify-speakers] [--force] [--live] - [<text-file>]
            transcribe speakers [name <number> <name> | merge <number> <into-number> [--anyway] | forget <number>]
-           transcribe speakers [forget-clip <clip> | play <number> | save <number> <directory>]
+           transcribe speakers [play <number> | save <number> <directory>]
+           transcribe speakers [forget-clip <clip> | move-clip <clip> [<number>]]
            transcribe --list-languages
            transcribe --version
 
@@ -28,8 +29,10 @@ let usage = """
     TRANSCRIBE_SPEAKERS names), and the clips of each that sound like someone else. name gives one a name to go by
     instead of their number; merge makes the first number part of the second, for one person taken for two, and
     refuses two who do not sound alike unless --anyway; forget takes one out. The longest stretches of everyone's
-    speech are kept, to tell who they are by: play plays them, save writes them as .m4a files, and forget-clip takes
-    one out, such as someone else's merged in by mistake.
+    speech are kept, to tell who they are by: play plays them, with their numbers, and save writes them as .m4a
+    files. A clip of someone else, merged in by mistake or taken for them on a call, can be taken out with forget-clip,
+    or given to who it is with move-clip: to speaker <number>, or, without one, to someone new, whose number it prints.
+    Whoever it is taken from then sounds like the clips they have left.
     """
 
 struct Options: Equatable {
@@ -52,6 +55,7 @@ enum Command: Equatable {
     case nameSpeaker(Int, name: String)
     case mergeSpeaker(Int, into: Int, anyway: Bool = false)
     case forgetClip(Int)
+    case moveClip(Int, speaker: Int?)
     case forgetSpeaker(Int)
     case playSpeaker(Int)
     case saveSpeakerSamples(Int, directory: String)
@@ -109,6 +113,12 @@ enum Command: Equatable {
             }
             return number
         }
+        func clip() throws -> Int {
+            guard let argument = arguments.popFirst(), let clip = Int(argument) else {
+                throw MessageError("expected a clip's number, such as 7; transcribe speakers play shows them")
+            }
+            return clip
+        }
         let command: Command
         switch arguments.popFirst() {
         case nil:
@@ -122,10 +132,9 @@ enum Command: Equatable {
             command = .mergeSpeaker(try number(), into: try number(), anyway: arguments.first == "--anyway")
             if arguments.first == "--anyway" { arguments.removeFirst() }
         case "forget-clip":
-            guard let argument = arguments.popFirst(), let clip = Int(argument) else {
-                throw MessageError("expected a clip's number, such as 7; transcribe speakers play shows them")
-            }
-            command = .forgetClip(clip)
+            command = .forgetClip(try clip())
+        case "move-clip":
+            command = .moveClip(try clip(), speaker: arguments.isEmpty ? nil : try number())
         case "forget":
             command = .forgetSpeaker(try number())
         case "play":

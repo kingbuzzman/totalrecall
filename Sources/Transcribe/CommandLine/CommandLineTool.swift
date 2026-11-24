@@ -42,6 +42,8 @@ package func runCommandLine(_ arguments: ArraySlice<String>) async -> Never {
         guard changingSpeakers({ try $0.forgetClip(clip) }) else {
             fail("no clip \(clip); see transcribe speakers play")
         }
+    case .moveClip(let clip, let speaker):
+        moveClip(clip, to: speaker)
     case .forgetSpeaker(let speaker):
         guard changingSpeakers({ try $0.forget(speaker) }) else { failNoSpeaker(speaker) }
     case .playSpeaker(let speaker):
@@ -120,6 +122,17 @@ private func mergeSpeaker(_ speaker: Int, into target: Int, anyway: Bool) {
         )
     }
     _ = changingSpeakers { try $0.merge(speaker, into: target) }
+}
+
+/// `transcribe speakers move-clip`: gives a clip of someone else to who it is, or to someone new, whose number it
+/// prints.
+private func moveClip(_ clip: Int, to speaker: Int?) {
+    guard let moved = changingSpeakers({ try $0.moveClip(clip, to: speaker) }) else {
+        guard let speaker else { fail("no clip \(clip); see transcribe speakers play") }
+        if changingSpeakers({ try $0.person(speaker) }) == nil { failNoSpeaker(speaker) }
+        fail("no clip \(clip), or it is speaker \(speaker)'s already; see transcribe speakers play")
+    }
+    print("clip \(clip) is speaker \(moved)'s")
 }
 
 /// `transcribe speakers play`: plays the clips kept of a speaker, one after another.

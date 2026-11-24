@@ -4,9 +4,15 @@ Each release's notes on GitHub come from its section here (see `.github/workflow
 
 ## Unreleased
 
+### transcribe
+
+- Fixed: someone taken for a known person once kept being taken for them; their clips must now agree too.
+- `speakers move-clip` gives a clip to who it is, or to someone new.
+
 ### TotalRecall.app
 
 - Fixed: a recording that started silent lost the You/Them split, so its transcript had unlabeled lines.
+- People: a clip's menu moves it to who it is, or to a new person.
 
 ## 0.7.0
 

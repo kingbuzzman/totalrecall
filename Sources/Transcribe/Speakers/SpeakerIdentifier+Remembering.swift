@@ -38,7 +38,9 @@ extension SpeakerIdentifier {
     }
 
     /// Who of those heard before each speaker is, as they sound so far: whoever they are nearest, within `sameVoice`,
-    /// the closest first, each person one speaker at most. Called under the lock.
+    /// the closest first, each person one speaker at most. Someone with clips is recognized only if the speaker sounds
+    /// like those too, as their voice drifts toward whoever a call takes for them, and would go on taking that someone
+    /// else for them, call after call. Called under the lock.
     func recognize() {
         let counts = turns.printCounts
         var pairs: [(speaker: Int, voice: SpeakerDatabase.Voice, distance: Float)] = []
@@ -46,7 +48,9 @@ extension SpeakerIdentifier {
             let limit = counts[speaker, default: 0] >= Self.settledPrints ? Self.sameVoice : Self.sameVoiceFromFewPrints
             for voice in heardBefore {
                 let distance = voiceDistance(voice.print, center)
-                if distance < limit { pairs.append((speaker, voice, distance)) }
+                guard distance < limit, clipCenters[voice.person].map({ voiceDistance($0, center) < limit }) ?? true
+                else { continue }
+                pairs.append((speaker, voice, distance))
             }
         }
         recognized = [:]

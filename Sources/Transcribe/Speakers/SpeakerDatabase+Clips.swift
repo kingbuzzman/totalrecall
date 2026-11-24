@@ -1,3 +1,4 @@
+import Accelerate
 import Foundation
 
 /// Clips: some seconds of each person's speech, alone, to hear who they are by, each with its print, to tell one that
@@ -77,6 +78,88 @@ extension SpeakerDatabase {
             try sqlite.execute("DELETE FROM clips WHERE id = ?", [.integer(clip)])
             return sqlite.changes > 0
         }
+    }
+
+    /// Moves a clip of someone else to who it is, `person`, or, with nil, to someone new, who sounds like the clip and
+    /// was first heard when it was recorded; how long it lasts goes with it. Whoever it is taken from then sounds like
+    /// the clips they have left, if any have a print: a call that took someone else for them moved their voice toward
+    /// that someone, as far as it heard them. Returns who has the clip now; nil if there is no such clip or person, or
+    /// the clip is already theirs.
+    @discardableResult
+    package func moveClip(_ clip: Int, to person: Int?) throws -> Int? {
+        try sqlite.transaction {
+            let found = try sqlite.query(
+                "SELECT voices.id, voices.person_id, clips.seconds, clips.recorded_at FROM clips JOIN voices "
+                    + "ON voices.id = clips.voice_id WHERE clips.id = ?",
+                [.integer(clip)]
+            ) { ($0.integer(0), $0.integer(1), $0.real(2), $0.real(3)) }
+            guard let (voice, from, seconds, recordedAt) = found.first, person != from else { return nil }
+            let prints = max(1, Int((seconds / Self.secondsPerPrint).rounded()))
+            let target: (person: Int, voice: Int)
+            if let person {
+                guard try self.person(person) != nil else { return nil }
+                target = (person, try firstVoice(of: person, createdAt: recordedAt))
+                try sqlite.execute(
+                    "UPDATE voice_prints SET prints = prints + ? WHERE voice_id = ?",
+                    [.integer(prints), .integer(target.voice)]
+                )
+            } else {
+                let person = try addPerson(createdAt: Date(timeIntervalSince1970: recordedAt))
+                target = (person, try firstVoice(of: person, createdAt: recordedAt))
+                try sqlite.execute(
+                    "INSERT INTO voice_prints (voice_id, model, print, prints) "
+                        + "SELECT ?, model, print, ? FROM clip_prints WHERE clip_id = ?",
+                    [.integer(target.voice), .integer(prints), .integer(clip)]
+                )
+            }
+            try sqlite.execute("UPDATE clips SET voice_id = ? WHERE id = ?", [.integer(target.voice), .integer(clip)])
+            try sqlite.execute(
+                "UPDATE voice_prints SET prints = max(prints - ?, 1) WHERE voice_id = ?",
+                [.integer(prints), .integer(voice)]
+            )
+            if let center = Self.clipCenters(try clipPrints().filter { $0.person == from })[from] {
+                try sqlite.execute(
+                    "UPDATE voice_prints SET print = ? WHERE model = ? AND voice_id IN "
+                        + "(SELECT id FROM voices WHERE person_id = ?)",
+                    [.floats(center), .text(model), .integer(from)]
+                )
+            }
+            return target.person
+        }
+    }
+
+    /// Someone's first voice, made if they have none.
+    private func firstVoice(of person: Int, createdAt: Double) throws -> Int {
+        if let voice = try sqlite.query(
+            "SELECT id FROM voices WHERE person_id = ? ORDER BY id LIMIT 1",
+            [.integer(person)],
+            row: { $0.integer(0) }
+        ).first {
+            return voice
+        }
+        try sqlite.execute(
+            "INSERT INTO voices (person_id, created_at) VALUES (?, ?)",
+            [.integer(person), .real(createdAt)]
+        )
+        return sqlite.lastInsertedID
+    }
+
+    /// How each person's clips sound together, by number: the average of their prints, each weighed by how long it
+    /// is, leaving out those unlike the rest (`oddClips`); people without clip prints are left out. Their voice drifts
+    /// toward whoever a call takes for them, as far as the call heard that someone, and then goes on to take them for
+    /// each other; their clips are each clearly one person's, so this is who someone is, when their voice no longer
+    /// sounds like it.
+    package static func clipCenters(_ prints: [ClipPrint]) -> [Int: [Float]] {
+        let odd = oddClips(prints)
+        var sums: [Int: (print: [Float], seconds: Double)] = [:]
+        for clip in prints where odd[clip.id] == nil {
+            var sum = sums[clip.person] ?? ([Float](repeating: 0, count: clip.print.count), 0)
+            guard sum.print.count == clip.print.count else { continue }
+            vDSP.add(multiplication: (clip.print, Float(clip.seconds)), sum.print, result: &sum.print)
+            sum.seconds += clip.seconds
+            sums[clip.person] = sum
+        }
+        return sums.filter { $0.value.seconds > 0 }.mapValues { vDSP.divide($0.print, Float($0.seconds)) }
     }
 
     /// The clips that sound unlike the rest of their person's, as one of someone else's merged in by mistake would, by

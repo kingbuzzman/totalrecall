@@ -82,6 +82,71 @@ struct SpeakerDatabaseTests {
         #expect(try !database.forgetClip(graces.id))
     }
 
+    @Test func movesAClipOfSomeoneElseToSomeoneNewAndPrintsTheVoiceItLeftAgain() throws {
+        let database = try SpeakerDatabase(url: url)
+        // Ada's voice drifted to Grace's, a call having taken Grace for her, and one of her clips is Grace's.
+        let ada = try database.addPerson(print: direction(4), prints: 100)
+        for turn: Float in [0, 0.3, 0.2] {
+            try database.addClip(Data([1]), seconds: 8, print: direction(0, turn), to: ada.id)
+        }
+        try database.addClip(Data([2]), seconds: 6, print: direction(4), to: ada.id)
+        let graces = try #require(try database.clips(of: ada.person).first { $0.audio == Data([2]) })
+        let gracesPrints = Int((6 / SpeakerDatabase.secondsPerPrint).rounded())
+
+        let grace = try #require(try database.moveClip(graces.id, to: nil))
+
+        #expect(try database.people().map(\.id) == [ada.person, grace])
+        #expect(try database.person(grace)?.createdAt == graces.recordedAt)
+        #expect(try database.clips(of: grace).map(\.id) == [graces.id])
+        #expect(try database.voices(of: grace).map(\.print) == [direction(4)])
+        #expect(try database.voices(of: grace).map(\.prints) == [gracesPrints])
+        // Ada sounds like her clips again.
+        let adas = try #require(try database.voices(of: ada.person).first)
+        #expect(voiceDistance(adas.print, direction(0, 0.5 / 3)) < 1e-4)
+        #expect(adas.prints == 100 - gracesPrints)
+        #expect(try database.clips(of: ada.person).map(\.audio) == [Data([1]), Data([1]), Data([1])])
+        #expect(SpeakerDatabase.oddClips(try database.clipPrints()).isEmpty)
+    }
+
+    @Test func movesAClipOfSomeoneElseToWhoItIs() throws {
+        let database = try SpeakerDatabase(url: url)
+        let ada = try database.addPerson(print: direction(0), prints: 40)
+        let grace = try database.addPerson(print: direction(4), prints: 40)
+        try database.addClip(Data([1]), seconds: 8, print: direction(0), to: ada.id)
+        try database.addClip(Data([2]), seconds: 6, print: direction(4), to: ada.id)
+        let graces = try #require(try database.clips(of: ada.person).first { $0.audio == Data([2]) })
+        let gracesPrints = Int((6 / SpeakerDatabase.secondsPerPrint).rounded())
+
+        #expect(try database.moveClip(graces.id, to: grace.person) == grace.person)
+
+        #expect(try database.clips(of: grace.person).map(\.id) == [graces.id])
+        #expect(try database.clips(of: ada.person).map(\.audio) == [Data([1])])
+        #expect(try database.voices(of: grace.person).map(\.print) == [direction(4)])
+        #expect(try database.voices(of: grace.person).map(\.prints) == [40 + gracesPrints])
+        #expect(try database.voices(of: ada.person).map(\.print) == [direction(0)])
+        #expect(try database.voices(of: ada.person).map(\.prints) == [40 - gracesPrints])
+        // Already theirs, no such person, no such clip.
+        #expect(try database.moveClip(graces.id, to: grace.person) == nil)
+        #expect(try database.moveClip(graces.id, to: grace.person + 100) == nil)
+        #expect(try database.moveClip(graces.id + 100, to: nil) == nil)
+        #expect(try database.people().count == 2)
+    }
+
+    @Test func tellsHowSomeonesClipsSoundTogetherLeavingOutSomeoneElses() throws {
+        let database = try SpeakerDatabase(url: url)
+        let ada = try database.addPerson(print: direction(4), prints: 40)
+        for turn: Float in [0, 0.3, 0.2] {
+            try database.addClip(Data([1]), seconds: 8, print: direction(0, turn), to: ada.id)
+        }
+        try database.addClip(Data([2]), seconds: 6, print: direction(4), to: ada.id)
+        _ = try database.addPerson(print: direction(8), prints: 10)
+
+        let centers = SpeakerDatabase.clipCenters(try database.clipPrints())
+
+        #expect(Array(centers.keys) == [ada.person])
+        #expect(centers[ada.person].map { voiceDistance($0, direction(0, 0.5 / 3)) < 1e-4 } == true)
+    }
+
     @Test func tellsHowAlikeTwoPeopleSound() throws {
         let database = try SpeakerDatabase(url: url)
         let ada = try database.addPerson(print: direction(0), prints: 10)
@@ -142,6 +207,19 @@ struct SpeakerDatabaseTests {
         #expect(try database.people().map(\.id) == [ada, notSure, heardBriefly, grace, notGrace])
         #expect(try database.voices(of: ada).count == 1)
         #expect(try database.unify().isEmpty)
+    }
+
+    @Test func unifiesNobodyWhoseClipsSoundUnlike() throws {
+        let database = try SpeakerDatabase(url: url)
+        // Ada's voice drifted to Grace's, a call having taken Grace for her; Grace, heard again, is someone new.
+        let ada = try database.addPerson(print: direction(4), prints: 40)
+        try database.addClip(Data([1]), seconds: 8, print: direction(0), to: ada.id)
+        _ = try database.rename(ada.person, to: "Ada")
+        let grace = try database.addPerson(print: direction(4, 0.1), prints: 20)
+        try database.addClip(Data([2]), seconds: 8, print: direction(4, 0.1), to: grace.id)
+
+        #expect(try database.unify().isEmpty)
+        #expect(try database.people().map(\.id) == [ada.person, grace.person])
     }
 
     @Test func marksYouAndKeepsYouThroughAMerge() throws {

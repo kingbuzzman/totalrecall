@@ -59,6 +59,8 @@ final class SpeakerIdentifier: @unchecked Sendable {
     /// before the call, and, once the call is over, what each is called.
     var recognized: [Int: SpeakerDatabase.Voice] = [:]
     var heardBefore: [SpeakerDatabase.Voice] = []
+    /// How each person heard before sounds by their clips, by number (`SpeakerDatabase.clipCenters`).
+    var clipCenters: [Int: [Float]] = [:]
     var finalNames: [Int: String] = [:]
     /// Clips of someone alone speaking, kept as they are heard, for those they turn out to be once the call is over.
     var clips = ClipCollector()
@@ -88,7 +90,10 @@ final class SpeakerIdentifier: @unchecked Sendable {
         self.speechTimes = speechTimes
         self.otherSpeechTimes = otherSpeechTimes
         self.warn = warn
-        remember { heardBefore = try database?.voices() ?? [] }
+        remember {
+            heardBefore = try database?.voices() ?? []
+            clipCenters = SpeakerDatabase.clipCenters(try database?.clipPrints() ?? [])
+        }
     }
 
     func append(_ samples: [Float]) {

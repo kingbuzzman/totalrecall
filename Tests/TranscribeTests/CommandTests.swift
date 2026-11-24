@@ -51,6 +51,8 @@ struct CommandTests {
         (["speakers", "merge", "5", "3"], .mergeSpeaker(5, into: 3)),
         (["speakers", "merge", "5", "3", "--anyway"], .mergeSpeaker(5, into: 3, anyway: true)),
         (["speakers", "forget-clip", "7"], .forgetClip(7)),
+        (["speakers", "move-clip", "7"], .moveClip(7, speaker: nil)),
+        (["speakers", "move-clip", "7", "3"], .moveClip(7, speaker: 3)),
         (["speakers", "forget", "5"], .forgetSpeaker(5)),
         (["speakers", "play", "5"], .playSpeaker(5)),
         (["speakers", "save", "5", "samples"], .saveSpeakerSamples(5, directory: "samples")),
@@ -84,6 +86,12 @@ struct CommandTests {
         (["speakers", "forget", "5", "6"], "unexpected argument 6\n\(usage)"),
         (["speakers", "rename"], "unknown speakers command rename\n\(usage)"),
         (["speakers", "forget-clip"], "expected a clip's number, such as 7; transcribe speakers play shows them"),
+        (["speakers", "move-clip"], "expected a clip's number, such as 7; transcribe speakers play shows them"),
+        (
+            ["speakers", "move-clip", "7", "Ada"],
+            "expected a speaker's number, such as 3; transcribe speakers lists them"
+        ),
+        (["speakers", "move-clip", "7", "3", "4"], "unexpected argument 4\n\(usage)"),
         (["speakers", "merge", "5", "3", "--force"], "unexpected argument --force\n\(usage)"),
         (["speakers", "play"], "expected a speaker's number, such as 3; transcribe speakers lists them"),
         (["speakers", "save", "5"], "expected a directory to save speaker 5's samples in"),

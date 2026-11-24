@@ -3,8 +3,8 @@ import SwiftUI
 import Transcribe
 
 /// The people Identify Speakers remembers: naming them, hearing their clips, merging one person taken for two, which
-/// asks first when their voices don't sound alike, taking out a clip that sounds like someone else, and forgetting
-/// someone.
+/// asks first when their voices don't sound alike, giving a clip of someone else to who it is, or to someone new, or
+/// taking it out, and forgetting someone.
 struct PeopleView: View {
     @Environment(AppModel.self) private var model
     @State private var people = People()
@@ -38,7 +38,8 @@ struct PeopleView: View {
                         """
                         Merging moves one person's clips to another, and forgets the first. A clip marked \
                         \(Image(systemName: "exclamationmark.triangle.fill")) sounds unlike the rest of theirs: \
-                        listen, and remove it if it's someone else.
+                        listen, and if it's someone else, move it to them, or to a new person, with \
+                        \(Image(systemName: "person.crop.circle.badge.plus")).
                         """
                     )
                     .foregroundStyle(.secondary)
@@ -95,7 +96,7 @@ struct PeopleView: View {
             Button("Cancel", role: .cancel) {}
         } message: {
             Text(
-                "They are most likely two people. Listen to both first; a wrong merge leaves clips to remove one by one."
+                "They are most likely two people. Listen to both first; a wrong merge leaves clips to move back one by one."
             )
         }
         .alert(
@@ -182,7 +183,7 @@ private struct PersonRow: View {
                 .foregroundStyle(.secondary)
             if !entry.oddClips.isEmpty {
                 Label(
-                    "\(counted(entry.oddClips.count, "clip")) may be someone else's: listen, and remove if so",
+                    "\(counted(entry.oddClips.count, "clip")) may be someone else's: listen, and move it if so",
                     systemImage: "exclamationmark.triangle.fill"
                 )
                 .font(.caption)
@@ -196,7 +197,10 @@ private struct PersonRow: View {
                             alike: entry.oddClips[clip.id],
                             isPlaying: people.playingClip == clip.id,
                             isRecording: isRecording,
+                            targets: targets(for: clip),
+                            similarity: { people.similarity(ofClip: clip.id, to: $0.id) },
                             play: { people.play(clip, of: entry.id) },
+                            move: { people.moveClip(clip.id, to: $0) },
                             forget: { people.forgetClip(clip.id) }
                         )
                     }
@@ -217,6 +221,16 @@ private struct PersonRow: View {
         .onChange(of: entry.person.name) { _, saved in
             if name.trimmingCharacters(in: .whitespaces) != (saved ?? "") { name = saved ?? "" }
         }
+    }
+
+    /// Everyone else, for a clip's Move To: those the clip sounds like, the most alike first, then the rest, in order.
+    private func targets(for clip: SpeakerDatabase.Clip) -> (alike: [People.Entry], rest: [People.Entry]) {
+        let everyone = (others.alike + others.rest).map {
+            ($0, people.distance(ofClip: clip.id, to: $0.id) ?? .infinity)
+        }
+        let alike = everyone.filter { $0.1 < SpeakerDatabase.soundAlike }.sorted { $0.1 < $1.1 }.map(\.0)
+        let rest = everyone.filter { $0.1 >= SpeakerDatabase.soundAlike }.map(\.0).sorted { $0.id < $1.id }
+        return (alike, rest)
     }
 
     /// "Them 3 · 82%": someone to merge into, and how alike they sound.
@@ -245,14 +259,19 @@ private struct PersonRow: View {
 }
 
 /// One clip of someone: how long, and when it was recorded; marked when it sounds unlike the rest of theirs; a button to
-/// hear it, but not while recording, and one to take it out.
+/// hear it, but not while recording, a menu to give it to who it is, or to someone new, and a button to take it out.
 private struct ClipRow: View {
     let clip: SpeakerDatabase.Clip
     /// How alike it sounds to the rest of theirs, in percent, when it sounds unlike them.
     let alike: Int?
     let isPlaying: Bool
     let isRecording: Bool
+    /// Who else it can go to: those it sounds like, and the rest; and how alike, in percent.
+    let targets: (alike: [People.Entry], rest: [People.Entry])
+    let similarity: (People.Entry) -> Int?
     let play: () -> Void
+    /// Gives it to someone, or, with nil, to someone new.
+    let move: (Int?) -> Void
     let forget: () -> Void
 
     var body: some View {
@@ -271,12 +290,37 @@ private struct ClipRow: View {
                     .disabled(isRecording)
             }
             .help(isRecording ? PeopleView.recordingHelp : "Plays this clip")
+            Menu {
+                Button("New Person") { move(nil) }
+                Divider()
+                if !targets.alike.isEmpty {
+                    Section("Sounds alike") {
+                        ForEach(targets.alike) { other in Button(label(other)) { move(other.id) } }
+                    }
+                }
+                Section(targets.alike.isEmpty ? "" : "Others") {
+                    ForEach(targets.rest) { other in Button(label(other)) { move(other.id) } }
+                }
+            } label: {
+                Image(systemName: "person.crop.circle.badge.plus")
+            }
+            .menuStyle(.borderlessButton)
+            .menuIndicator(.hidden)
+            .fixedSize()
+            .controlSize(.small)
+            .accessibilityLabel("Move To")
+            .help("Gives this clip to who it is, or to a new person, when it's someone else's")
             Button("Remove", systemImage: "trash", role: .destructive, action: forget)
                 .labelStyle(.iconOnly)
                 .buttonStyle(.borderless)
                 .controlSize(.small)
                 .help("Takes this clip out, such as one of someone else")
         }
+    }
+
+    /// "Them 3 · 82%": someone to give it to, and how alike it sounds to them.
+    private func label(_ other: People.Entry) -> String {
+        similarity(other).map { "\(other.name) · \($0)%" } ?? other.name
     }
 
     /// "12 s · Nov 16, 8:07 AM".

@@ -178,6 +178,32 @@ struct SpeakerIdentifierTests {
         #expect(try database.voice(known.id)?.prints ?? 0 > 10)
     }
 
+    @Test func recognizesSomeoneWhoseClipsSoundLikeThemToo() throws {
+        let database = try SpeakerDatabase(url: temporaryDatabase())
+        let known = try database.addPerson(print: StandInPrinter.print(of: 2), prints: 10)
+        try database.addClip(Data([1]), seconds: 8, print: StandInPrinter.print(of: 2), to: known.id)
+        let identifier = try makeIdentifier(database: database)
+
+        feed(voice(2, seconds: 12), to: identifier)
+
+        #expect(label(from: 2, to: 6, by: identifier) == ["Them \(known.person)"])
+    }
+
+    @Test func recognizesNobodyByAVoiceThatDriftedFromTheirClips() throws {
+        let database = try SpeakerDatabase(url: temporaryDatabase())
+        // Their voice drifted to voice 2's, a call having taken voice 2 for them; their clips are voice 3's.
+        let known = try database.addPerson(print: StandInPrinter.print(of: 2), prints: 10)
+        try database.addClip(Data([1]), seconds: 8, print: StandInPrinter.print(of: 3), to: known.id)
+        let identifier = try makeIdentifier(database: database)
+
+        feed(voice(2, seconds: 12), to: identifier)
+        identifier.finish()
+        identifier.conclude()
+
+        #expect(label(from: 2, to: 6, by: identifier) != ["Them \(known.person)"])
+        #expect(try database.voice(known.id)?.prints == 10)
+    }
+
     @Test func goesByANameGivenWhileTheCallGoesOn() throws {
         let database = try SpeakerDatabase(url: temporaryDatabase())
         let known = try database.addPerson(print: StandInPrinter.print(of: 2), prints: 10)
