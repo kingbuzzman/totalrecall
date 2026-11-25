@@ -3,11 +3,19 @@ import CSpeexDSP
 
 /// Removes the system audio that the microphone picks up from the speakers, using the captured system audio as the
 /// echo reference (speexdsp acoustic echo canceller plus residual echo and noise suppression).
+///
+/// The canceller reaches `echoTailSeconds` back. An echo later than that, as `EchoDelay` finds it, gets the system
+/// audio held back until it is `leadFrames` frames ahead of the echo, which leaves the rest of the reach for the room.
 final class EchoCanceller {
     // Speex needs a power-of-two frame: with 480 (10 ms) its filter diverges and resets every few seconds, cancelling
     // almost nothing; 1024 (21 ms) converges within about 3 s.
     static let frameSize = 1024
     private static let echoTailSeconds = 0.12
+    /// How many frames ahead of the echo the system audio is held back to, and how many it may be, up to
+    /// `furthestFrames`, before being held back again: the echo's loud start and some of the room after it are then
+    /// within the canceller's reach.
+    private static let leadFrames = 2
+    private static let furthestFrames = 4
     /// Ambient sound captured before the recording starts, which the noise suppressor learns the background from.
     static let baselineSeconds = 1.0
     private static let baselineFrames = Int(sampleRate * baselineSeconds) / frameSize * frameSize
@@ -23,6 +31,11 @@ final class EchoCanceller {
     /// Scratch space for converting a frame to 16-bit.
     private var scaledFrame = [Float](repeating: 0, count: frameSize)
     private var hasHeardMicrophone = false
+    private var echoDelay = EchoDelay(frameSeconds: Double(frameSize) / sampleRate)
+    /// How many samples the system audio is held back before the canceller takes it, and its last
+    /// `EchoDelay.longestSeconds` to hold it back by, the newest last.
+    private var speakerDelay = 0
+    private var pastSpeaker: [Float] = []
 
     init() {
         echoState = Self.makeEchoState()
@@ -68,7 +81,9 @@ final class EchoCanceller {
             speex_echo_state_destroy(warmUpEchoState)
         }
         for index in 0..<Self.warmUpFrames {
-            cancelEcho(microphone, speaker, frameAt: frameStarts[index % frameStarts.count], using: warmUpEchoState)
+            let frameStart = frameStarts[index % frameStarts.count]
+            let frame = speaker[frameStart..<(frameStart + Self.frameSize)]
+            cancelEcho(microphone, frame, frameAt: frameStart, using: warmUpEchoState)
             speex_preprocess_run(preprocessState, &cleanedFrame)
         }
     }
@@ -77,7 +92,11 @@ final class EchoCanceller {
     func cancel(microphone: [Float], speaker: [Float]) -> [Float] {
         var cleaned = [Float](repeating: 0, count: microphone.count)
         for frameStart in stride(from: 0, to: microphone.count, by: Self.frameSize) {
-            cancelEcho(microphone, speaker, frameAt: frameStart, using: echoState)
+            let frame = frameStart..<(frameStart + Self.frameSize)
+            if let late = echoDelay.add(microphone: microphone[frame], speaker: speaker[frame]) {
+                follow(echoFramesLate: late)
+            }
+            cancelEcho(microphone, heldBack(speaker[frame]), frameAt: frameStart, using: echoState)
             // Silence before the microphone's first sound (a microphone that started after the recording) skips the
             // noise suppressor, which would learn that the background is silent and undo the warm-up. That frame of
             // `cleaned` stays silent.
@@ -94,15 +113,36 @@ final class EchoCanceller {
         return cleaned
     }
 
+    /// Holds the system audio back further, or less, for an echo `late` frames after it, unless it is held back about
+    /// right already. The canceller starts over: what it learned was for the old delay.
+    private func follow(echoFramesLate late: Int) {
+        let framesAhead = late - speakerDelay / Self.frameSize
+        let wanted = max(late - Self.leadFrames, 0) * Self.frameSize
+        guard wanted != speakerDelay, !(1...Self.furthestFrames).contains(framesAhead) else { return }
+        speakerDelay = wanted
+        speex_echo_state_reset(echoState)
+    }
+
+    /// The system audio `speakerDelay` samples before `frame`, silence where there is none from that far back.
+    private func heldBack(_ frame: ArraySlice<Float>) -> ArraySlice<Float> {
+        pastSpeaker.append(contentsOf: frame)
+        let kept = Int(sampleRate * EchoDelay.longestSeconds) + Self.frameSize
+        // Dropped in batches, so each frame does not move the whole history.
+        if pastSpeaker.count > 2 * kept { pastSpeaker.removeFirst(pastSpeaker.count - kept) }
+        let end = pastSpeaker.count - speakerDelay
+        guard end >= Self.frameSize else { return ArraySlice(repeating: 0, count: Self.frameSize) }
+        return pastSpeaker[(end - Self.frameSize)..<end]
+    }
+
     /// Removes the speaker signal's echo from one microphone frame, leaving the result in `cleanedFrame`.
     private func cancelEcho(
         _ microphone: [Float],
-        _ speaker: [Float],
+        _ speaker: ArraySlice<Float>,
         frameAt frameStart: Int,
         using state: OpaquePointer
     ) {
-        pcm16(microphone, frameAt: frameStart, into: &microphoneFrame)
-        pcm16(speaker, frameAt: frameStart, into: &speakerFrame)
+        pcm16(microphone[frameStart..<(frameStart + Self.frameSize)], into: &microphoneFrame)
+        pcm16(speaker, into: &speakerFrame)
         speex_echo_cancellation(state, microphoneFrame, speakerFrame, &cleanedFrame)
     }
 
@@ -122,13 +162,13 @@ final class EchoCanceller {
         vDSP.maximumMagnitude(microphone[frameStart..<(frameStart + Self.frameSize)]) == 0
     }
 
-    /// One frame of `samples`, clipped and scaled to 16-bit, truncating toward zero.
-    private func pcm16(_ samples: [Float], frameAt frameStart: Int, into frame: inout [Int16]) {
-        precondition(frameStart + Self.frameSize <= samples.count)
+    /// One frame, clipped and scaled to 16-bit, truncating toward zero.
+    private func pcm16(_ samples: ArraySlice<Float>, into frame: inout [Int16]) {
+        precondition(samples.count == Self.frameSize)
         var (low, high, fullScale): (Float, Float, Float) = (-1, 1, Float(Int16.max))
         let count = vDSP_Length(Self.frameSize)
         samples.withUnsafeBufferPointer { samples in
-            vDSP_vclip(samples.baseAddress! + frameStart, 1, &low, &high, &scaledFrame, 1, count)
+            vDSP_vclip(samples.baseAddress!, 1, &low, &high, &scaledFrame, 1, count)
         }
         vDSP_vsmul(scaledFrame, 1, &fullScale, &scaledFrame, 1, count)
         vDSP_vfix16(scaledFrame, 1, &frame, 1, count)

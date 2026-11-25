@@ -130,6 +130,36 @@ struct SpeakerTurnsTests {
         #expect(turns.speakers[3] == [1])
     }
 
+    @Test func givesANameGivenAsTheCallWentOnToTheSpeakerMostOfTheirPrintsAreOnceItIsOver() {
+        var random = SeededRandom(seed: 8)
+        var turns = SpeakerTurns()
+        for index in 0..<4 { turns.add(window(index, [.person(0)]), prints: [print(voice(0, &random))]) }
+        for index in 4..<8 { turns.add(window(index, [.person(0)]), prints: [print(voice(1, &random))]) }
+
+        #expect(turns.conclude(naming: [2: "Grace"]) == [2: "Grace"])
+    }
+
+    @Test func keepsApartTwoNamedAsTheCallWentOnThatSortingAgainWouldMakeOne() {
+        var random = SeededRandom(seed: 9)
+        var turns = SpeakerTurns()
+        // Two people who sound alike, told apart as the call goes on only by talking at once.
+        for index in 0..<3 { turns.add(window(index, [.person(0)]), prints: [print(voice(0, &random))]) }
+        for index in 3..<5 {
+            turns.add(
+                window(index, [.person(0), .person(1)]),
+                prints: [print(voice(0, &random)), print(voice(0, &random))]
+            )
+        }
+        let asTheCallWentOn = turns.speakers
+        #expect(Set(asTheCallWentOn.joined()) == [1, 2])
+
+        let names = turns.conclude(naming: [1: "Ada", 2: "Grace"])
+
+        #expect(names == [1: "Ada", 2: "Grace"])
+        #expect(turns.speakers == asTheCallWentOn)
+        #expect(turns.printCounts == [1: 5, 2: 2])
+    }
+
     private func window(_ index: Int, _ talkers: Talkers) -> SpeakerTurns.Window {
         SpeakerTurns.Window(
             start: index * SpeakerTurns.windowStep,

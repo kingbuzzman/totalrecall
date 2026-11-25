@@ -62,6 +62,8 @@ final class SpeakerIdentifier: @unchecked Sendable {
     /// How each person heard before sounds by their clips, by number (`SpeakerDatabase.clipCenters`).
     var clipCenters: [Int: [Float]] = [:]
     var finalNames: [Int: String] = [:]
+    /// The names given speakers while the call goes on (`name(_:as:)`), by their number then.
+    var givenNames: [Int: String] = [:]
     /// Clips of someone alone speaking, kept as they are heard, for those they turn out to be once the call is over.
     var clips = ClipCollector()
 

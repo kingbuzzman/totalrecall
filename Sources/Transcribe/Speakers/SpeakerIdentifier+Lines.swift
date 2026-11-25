@@ -81,8 +81,9 @@ extension SpeakerIdentifier {
     }
 
     /// Who a speaker is, as the transcript calls them.
-    private func label(_ speaker: Int) -> String {
+    func label(_ speaker: Int) -> String {
         if let final = finalNames[speaker] { return final }
+        if let given = givenNames[speaker] { return given }
         if var voice = recognized[speaker] {
             // Looked up each time, so a name given while the call goes on is used from then on.
             remember { voice = try database?.voice(voice.id) ?? voice }

@@ -2,10 +2,15 @@ import AppKit
 import AppSupport
 import Shared
 import SwiftUI
+import UniformTypeIdentifiers
 
 /// The transcript of the recording going on, or the last one, as it is written: each line as it settles, in a table that
 /// follows the latest line while it is scrolled to the bottom, and the words still being recognized, in grey, in a strip
-/// of their own at the bottom of the window.
+/// of their own at the bottom of the window. Or a transcript opened from its file.
+///
+/// Who said lines is changed from the menu a right click on them opens (see AppModel+Speakers.swift): while it records,
+/// by naming whoever a speaker is; once its file is written for good, of the lines, of all a speaker's lines, or of
+/// those that sound like some marked as someone else's, which a strip over the lines walks through.
 struct TranscriptView: View {
     @Environment(AppModel.self) private var model
     @Environment(\.openWindow) private var openWindow
@@ -18,11 +23,25 @@ struct TranscriptView: View {
     /// Whether the window is open. SwiftUI keeps a closed window's views for when it opens again, so the table, and
     /// all it holds, goes once the window closes, and is made afresh when it opens.
     @State private var isOpen = false
+    /// The rows selected, and who is being picked, for which lines, while the list to pick from is open.
+    @State private var selection = IndexSet()
+    @State private var picking: Picking?
+
+    /// Who said some lines, being picked: as `title` asks, then done by `pick`.
+    private struct Picking: Identifiable {
+        let id = UUID()
+        let title: String
+        let pick: (String) -> Void
+    }
 
     var body: some View {
         VStack(spacing: 0) {
             header
             Divider()
+            if let search = model.voiceSearch {
+                VoiceSearchStrip(search: search, selection: selection)
+                Divider()
+            }
             VStack(spacing: 0) {
                 if model.transcript.isEmpty {
                     ContentUnavailableView(
@@ -63,6 +82,9 @@ struct TranscriptView: View {
             }
         }
         .frame(minWidth: 420, minHeight: 300)
+        .sheet(item: $picking) { picking in
+            SpeakerPicker(title: picking.title, choices: model.speakerChoices(query:), pick: picking.pick)
+        }
         .onAppear { isOpen = true }
         .onDisappear { isOpen = false }
         .hiddenFromCapture(hidesFromCapture)
@@ -71,7 +93,7 @@ struct TranscriptView: View {
     private var header: some View {
         HStack {
             RecordingIndicator()
-            Text(model.meeting?.name ?? "TotalRecall")
+            Text(model.transcriptTitle)
                 .font(.headline)
             if case .recording(let since) = model.state {
                 // A clock of its own, every second while the window is open: the model's elapsed time only moves
@@ -114,7 +136,14 @@ struct TranscriptView: View {
                 WindowFocus.bringToFront(MenuContent.peopleWindow)
             }
             .help("The people Identify Speakers remembers: name, hear or merge them")
-            if let directory = model.meeting?.directory {
+            Button("Open…", action: openTranscript)
+                .disabled(model.isRecording || model.finishingTranscripts > 0)
+                .help(
+                    model.isRecording || model.finishingTranscripts > 0
+                        ? "Once the recording's transcript is finished, open another to change who said its lines"
+                        : "Opens a transcript, to change who said its lines"
+                )
+            if let directory = model.transcriptDirectory {
                 Button("Show in Finder") { NSWorkspace.shared.open(directory) }
                     .disabled(!FileManager.default.fileExists(atPath: directory.path))
             }
@@ -125,17 +154,57 @@ struct TranscriptView: View {
     /// The lines so far, in a native table (see `TranscriptTable`), with a button back to the latest line when
     /// scrolled up.
     private var lines: some View {
-        TranscriptTable(lines: model.transcript, isAtBottom: $isAtBottom, scrollToLatestRequests: latestRequests)
-            .overlay(alignment: .bottomTrailing) {
-                if !isAtBottom {
-                    Button {
-                        latestRequests += 1
-                    } label: {
-                        Label("Latest", systemImage: "arrow.down")
-                    }
-                    .padding(10)
+        TranscriptTable(
+            lines: model.transcript,
+            marks: marks,
+            isAtBottom: $isAtBottom,
+            scrollToLatestRequests: latestRequests,
+            menu: menu(for:),
+            onSelect: { selection = $0 }
+        )
+        .overlay(alignment: .bottomTrailing) {
+            if !isAtBottom {
+                Button {
+                    latestRequests += 1
+                } label: {
+                    Label("Latest", systemImage: "arrow.down")
                 }
+                .padding(10)
             }
+        }
+    }
+}
+
+/// Who said lines, changed from the menu a right click on them opens.
+extension TranscriptView {
+    /// The lines marked while someone's are found by voice.
+    private var marks: [Int: TranscriptTable.Mark] {
+        guard let search = model.voiceSearch else { return [:] }
+        var marks = Dictionary(
+            uniqueKeysWithValues: (search.theirs + search.others).map { ($0, TranscriptTable.Mark.picked) }
+        )
+        if case .found(let rows) = search.stage {
+            for row in rows { marks[row] = .found(search.name) }
+        }
+        return marks
+    }
+
+    private func menu(for rows: IndexSet) -> [TranscriptTable.MenuEntry] {
+        TranscriptMenu(model: model, pick: pick).entries(for: rows)
+    }
+
+    private func pick(_ title: String, then pick: @escaping (String) -> Void) {
+        model.readRememberedNames()
+        picking = Picking(title: title, pick: pick)
+    }
+
+    /// Opens a transcript's text file, picked from the recordings folder.
+    private func openTranscript() {
+        let panel = NSOpenPanel()
+        panel.allowedContentTypes = [.plainText]
+        panel.directoryURL = model.transcriptDirectory ?? AppSettings.recordingsFolder
+        panel.message = "Pick a transcript to change who said its lines"
+        if panel.runModal() == .OK, let url = panel.url { model.openTranscript(url) }
     }
 }
 

@@ -204,6 +204,69 @@ struct SpeakerIdentifierTests {
         #expect(try database.voice(known.id)?.prints == 10)
     }
 
+    @Test func remembersSomeoneNewByTheNameGivenThemWhileTheCallWentOn() throws {
+        let database = try SpeakerDatabase(url: temporaryDatabase())
+        let identifier = try makeIdentifier(database: database)
+        feed(voice(1, seconds: 24), to: identifier)
+        say(from: 0, to: 24, to: identifier)
+
+        #expect(identifier.name("Them A", as: "Ada"))
+
+        #expect(label(from: 2, to: 10, by: identifier) == ["Ada"])
+        identifier.finish()
+        identifier.conclude()
+        #expect(try database.people().map(\.name) == ["Ada"])
+        #expect(label(from: 2, to: 10, by: identifier) == ["Ada"])
+    }
+
+    @Test func takesSomeoneNamedAsTheCallGoesOnForWhoeverGoesByTheNameNotWhoTheySoundLike() throws {
+        let database = try SpeakerDatabase(url: temporaryDatabase())
+        // Their voice drifted to voice 2's, as one call taking voice 2 for them does, and their clips with it.
+        let cody = try database.addPerson(print: StandInPrinter.print(of: 2), prints: 10)
+        try database.addClip(Data([1]), seconds: 8, print: StandInPrinter.print(of: 2), to: cody.id)
+        _ = try database.rename(cody.person, to: "Cody")
+        let identifier = try makeIdentifier(database: database)
+        feed(voice(2, seconds: 24), to: identifier)
+        say(from: 0, to: 24, to: identifier)
+        #expect(label(from: 2, to: 10, by: identifier) == ["Cody"])
+
+        #expect(identifier.name("Cody", as: "James"))
+
+        identifier.finish()
+        identifier.conclude()
+        #expect(label(from: 2, to: 10, by: identifier) == ["James"])
+        #expect(try database.voice(cody.id)?.prints == 10)
+        #expect(try database.clips(of: cody.person).count == 1)
+        #expect(try database.people().map(\.name) == ["Cody", "James"])
+    }
+
+    @Test func namesSomeoneRecognizedWhoHadNoName() throws {
+        let database = try SpeakerDatabase(url: temporaryDatabase())
+        let known = try database.addPerson(print: StandInPrinter.print(of: 2), prints: 10)
+        try database.addClip(Data([1]), seconds: 8, print: StandInPrinter.print(of: 2), to: known.id)
+        let identifier = try makeIdentifier(database: database)
+        feed(voice(2, seconds: 24), to: identifier)
+        say(from: 0, to: 24, to: identifier)
+
+        #expect(identifier.name("Them \(known.person)", as: "Ada"))
+
+        identifier.finish()
+        identifier.conclude()
+        #expect(try database.person(known.person)?.name == "Ada")
+        #expect(try database.people().count == 1)
+    }
+
+    @Test func namesNobodyByYourMicrophonesYouNorOnceTheCallIsOver() throws {
+        let identifier = try makeIdentifier(isYours: true, database: SpeakerDatabase(url: temporaryDatabase()))
+        feed(voice(1, seconds: 24), to: identifier)
+
+        #expect(!identifier.name("You", as: "Ada"))
+        #expect(!identifier.name("Them B", as: "Ada"))
+        identifier.finish()
+        identifier.conclude()
+        #expect(!identifier.name(label(from: 2, to: 10, by: identifier)[0] ?? "", as: "Ada"))
+    }
+
     @Test func goesByANameGivenWhileTheCallGoesOn() throws {
         let database = try SpeakerDatabase(url: temporaryDatabase())
         let known = try database.addPerson(print: StandInPrinter.print(of: 2), prints: 10)

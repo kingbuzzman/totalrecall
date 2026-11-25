@@ -62,13 +62,32 @@ extension SpeakerIdentifier {
         }
     }
 
+    /// Names the speaker the transcript calls `label`, as whoever is listening tells who they are while the call goes
+    /// on: their lines go by `name` from then on, and once it is over, they are whoever goes by it (see `conclude`).
+    /// Not "You", which on your microphone is everyone not recognized. False if nobody goes by `label`, or the call is
+    /// over.
+    func name(_ label: String, as name: String) -> Bool {
+        guard label != Speaker.you.rawValue, !name.isEmpty else { return false }
+        return lock.withLock {
+            guard !turns.isConcluded else { return false }
+            let speakers = Set(turns.printCounts.keys).union(recognized.keys).filter { self.label($0) == label }
+            for speaker in speakers { givenNames[speaker] = name }
+            return !speakers.isEmpty
+        }
+    }
+
     /// Once the call is over, and every line has said who spoke it: sorts every print again (`SpeakerTurns.conclude`),
     /// recognizes each speaker as someone heard before, or, if they said words and a clip of them was kept, remembers
-    /// them as someone new; keeps their clips, and you as you once that is clear. From then on, `parts(of:)` goes by it.
+    /// them as someone new; keeps their clips, and you as you once that is clear. A speaker named while it went on is
+    /// whoever goes by that name, rather than whoever they were taken for, and whoever they are is named it, new or
+    /// not. From then on, `parts(of:)` goes by it.
     func conclude() {
         lock.withLock {
-            turns.conclude()
+            let named = turns.conclude(naming: givenNames)
+            givenNames = [:]
             recognize()
+            goByNames(named)
+            finalNames = named
             guard database != nil else { return }
             let saidWords = speakersWhoSaidWords()
             let centers = turns.centers
@@ -84,6 +103,10 @@ extension SpeakerIdentifier {
                         clips: clipsOf[speaker] ?? [],
                         saidWords: saidWords.contains(speaker)
                     )
+                    if let given = named[speaker], let voice = saved[speaker], voice.name != given {
+                        try database?.rename(voice.person, to: given)
+                        saved[speaker] = try database?.voice(voice.id) ?? voice
+                    }
                 }
             }
             rememberYou(among: &saved, counts: counts)
@@ -91,7 +114,7 @@ extension SpeakerIdentifier {
             for speaker in centers.keys {
                 let voice = saved[speaker]
                 finalNames[speaker] =
-                    if let given = voice?.name {
+                    if let given = named[speaker] ?? voice?.name {
                         given
                     } else if speaker == you || voice?.isYou == true || isYours && voice == nil {
                         Speaker.you.rawValue
@@ -99,6 +122,26 @@ extension SpeakerIdentifier {
                         "\(name) \(voice.map { String($0.person) } ?? Self.letter(speaker))"
                     }
             }
+        }
+    }
+
+    /// The speakers named while the call went on (`named`) are whoever goes by that name, if anyone does: not whoever
+    /// their voice was taken for, if they go by another; nor is anyone else taken for them.
+    private func goByNames(_ named: [Int: String]) {
+        guard !named.isEmpty else { return }
+        var known: [SpeakerDatabase.Voice] = []
+        remember { known = try database?.voices() ?? [] }
+        let names = Set(named.values)
+        for (speaker, voice) in recognized {
+            let theirs = known.first { $0.id == voice.id }?.name ?? voice.name
+            if let given = named[speaker] {
+                if let theirs, theirs != given { recognized[speaker] = nil }
+            } else if let theirs, names.contains(theirs) {
+                recognized[speaker] = nil
+            }
+        }
+        for (speaker, given) in named where recognized[speaker] == nil {
+            recognized[speaker] = known.first { $0.name == given }
         }
     }
 

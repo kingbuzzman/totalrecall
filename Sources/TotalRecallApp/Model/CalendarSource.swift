@@ -95,6 +95,44 @@ final class CalendarSource {
         }
     }
 
+    /// Who was invited to `meeting`, by name, as its event on its calendar has them: those who may speak in it, to pick
+    /// from for who said a line. Not you, nor rooms, resources or groups; none without access, or for an event without
+    /// guests, such as one added from the menu.
+    func invited(to meeting: ScheduledMeeting) -> [String] {
+        guard hasAccess, let calendar = store.calendar(withIdentifier: meeting.calendarID) else { return [] }
+        let predicate = store.predicateForEvents(withStart: meeting.start, end: meeting.end, calendars: [calendar])
+        let event = store.events(matching: predicate).first {
+            $0.startDate == meeting.start && ($0.title ?? "").trimmingCharacters(in: .whitespaces) == meeting.title
+        }
+        return event.map(Self.invited) ?? []
+    }
+
+    /// Who was invited to the meeting a recording's folder is for, on any calendar: the event that started then whose
+    /// title the folder is named by (see `RecordingFolder`).
+    func invited(toMeetingIn directory: URL) -> [String] {
+        guard hasAccess, let meeting = RecordingFolder.meeting(in: directory) else { return [] }
+        let predicate = store.predicateForEvents(
+            withStart: meeting.start,
+            end: meeting.start.addingTimeInterval(60),
+            calendars: nil
+        )
+        let event = store.events(matching: predicate).first {
+            $0.startDate == meeting.start && RecordingFolder.shortName($0.title ?? "") == meeting.shortName
+        }
+        return event.map(Self.invited) ?? []
+    }
+
+    /// An event's guests' names, or their addresses' names, without you, rooms, resources and groups.
+    private static func invited(_ event: EKEvent) -> [String] {
+        (event.attendees ?? []).filter { !$0.isCurrentUser && [.person, .unknown].contains($0.participantType) }
+            .compactMap { attendee in
+                let name = attendee.name?.trimmingCharacters(in: .whitespaces) ?? ""
+                if !name.isEmpty, !name.contains("@") { return name }
+                return attendee.url.absoluteString.replacing("mailto:", with: "").split(separator: "@").first
+                    .map(String.init)
+            }
+    }
+
     /// Adds `meeting` to its calendar as an event; the event's identifier.
     func add(_ meeting: ScheduledMeeting) throws -> String {
         guard let calendar = store.calendar(withIdentifier: meeting.calendarID) else {

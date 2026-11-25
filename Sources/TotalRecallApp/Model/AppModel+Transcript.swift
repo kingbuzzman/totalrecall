@@ -27,10 +27,12 @@ extension AppModel {
         case .line(let line, let isYours):
             transcript.append(TranscriptLine(parsing: line, heardOn: isYours ? .you : .them))
         case .rewritten(let lines):
+            cancelVoiceSearch()
             transcript = lines.map { TranscriptLine(parsing: $0.line, heardOn: $0.isYours ? .you : .them) }
         case .liveText(let text):
             liveText = text
         case .transcriptRestarted(let language):
+            cancelVoiceSearch()
             transcript = []
             liveText = ""
             meeting?.switchedLanguage = language

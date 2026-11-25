@@ -103,6 +103,51 @@ struct SpeakerTurns {
         }
     }
 
+    /// Concludes (`conclude`), and says who the speakers named while the call went on (`named`, by their numbers then)
+    /// are now: each name goes to the speaker most of its prints now are. Of two names that come to one speaker, the
+    /// one with more prints keeps it, and the other's prints, all of them, are a speaker of their own: whoever named
+    /// them told them apart.
+    mutating func conclude(naming named: [Int: String]) -> [Int: String] {
+        let before = speakers
+        conclude()
+        var votes: [String: [Int: Int]] = [:]
+        for (window, row) in before.enumerated() {
+            for (person, speaker) in row.enumerated() {
+                guard let speaker, let name = named[speaker], let now = speakers[window][person] else { continue }
+                votes[name, default: [:]][now, default: 0] += 1
+            }
+        }
+        var names: [Int: String] = [:]
+        var next = (speakers.joined().compactMap { $0 }.max() ?? 0) + 1
+        let byPrints = votes.sorted { ($0.value.values.reduce(0, +), $1.key) > ($1.value.values.reduce(0, +), $0.key) }
+        for (name, counts) in byPrints {
+            guard let most = counts.max(by: { ($0.value, $1.key) < ($1.value, $0.key) })?.key else { continue }
+            guard names[most] != nil else {
+                names[most] = name
+                continue
+            }
+            for (window, row) in before.enumerated() {
+                for (person, speaker) in row.enumerated() where speaker.flatMap({ named[$0] }) == name {
+                    speakers[window][person] = next
+                }
+            }
+            names[next] = name
+            next += 1
+        }
+        if names.keys.contains(where: { voices[$0] == nil }) { relearn() }
+        return names
+    }
+
+    /// How each speaker sounds again, from the prints now theirs.
+    private mutating func relearn() {
+        voices = [:]
+        for (window, row) in speakers.enumerated() {
+            for (person, speaker) in row.enumerated() {
+                if let speaker, let print = prints[window][person], !print.isShort { learn(print.print, of: speaker) }
+            }
+        }
+    }
+
     /// Who talks in each of the time cells from `start` to `end`, in seconds into the audio, as the windows that hear
     /// each say: as many as they say on average, those most of them say talk. A cell is `Segmenter.frameStep` long.
     func talkers(from start: Double, to end: Double) -> [(cell: Int, speakers: [Int])] {

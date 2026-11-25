@@ -35,8 +35,9 @@ final class RecordingEngine: Sendable {
         case message(String)
         /// The microphone went on or off voice processing.
         case voiceProcessing(Bool)
-        /// The transcript started; it goes on until the recording stops and the last words are written.
-        case transcriptStarted
+        /// The transcript started, into this text file; it goes on until the recording stops and the last words are
+        /// written.
+        case transcriptStarted(URL)
         /// The transcript is complete, or stopped short with this error.
         case transcriptFinished(String?)
         /// The recording, `audio`, went to the Trash, to `trashed`, as asked, once its transcript was complete.
@@ -65,13 +66,17 @@ final class RecordingEngine: Sendable {
     private let queue = DispatchQueue(label: "totalrecall.app.recording")
     /// The recording going on; only used on `queue`.
     nonisolated(unsafe) private var current: Recording?
+    /// The names of the latest recording's people, kept past its stop, while its transcript goes on.
+    private let names = OSAllocatedUnfairLock<SpeakerNames?>(initialState: nil)
 
     /// Starts a recording into a free rec.EXT and transcript.txt in `request.directory`.
     func start(_ request: Request, events: @escaping @Sendable (Int, Event) -> Void) {
         queue.async { [self] in
             let report: @Sendable (Event) -> Void = { event in events(request.id, event) }
             do {
-                current = try Recording(request, report: report)
+                let names = SpeakerNames()
+                current = try Recording(request, names: names, report: report)
+                self.names.withLock { $0 = names }
             } catch {
                 report(.failedToStart(error.localizedDescription))
             }
@@ -87,6 +92,13 @@ final class RecordingEngine: Sendable {
     /// on all the while.
     func switchLanguage(to language: String) {
         queue.async { [self] in current?.switchLanguage(to: language) }
+    }
+
+    /// Names whoever the transcript of the recording going on calls `label`, on your microphone if `isYours`: their
+    /// lines go by `name` from then on, and once the call is over, the person they are is named it (`SpeakerNames`).
+    /// Its transcript goes on after the recording stops, until the call is concluded, and so can still be named then.
+    func nameSpeaker(_ label: String, isYours: Bool, as name: String) {
+        _ = names.withLock { $0 }?.name(label, isYours: isYours, as: name)
     }
 
     /// Stops the recording going on, if any, and saves it in the background; then calls `done` on the main queue, after
@@ -113,10 +125,17 @@ private final class Recording: @unchecked Sendable {
     private let busy = Busy()
     /// Switches the transcript to another language.
     private let switches = LanguageSwitch()
+    /// Names its people as it goes on.
+    private let names: SpeakerNames
 
     /// Starts recording into a free rec.EXT in `request.directory`, and transcribing it into the transcript.txt beside
     /// it as it records.
-    init(_ request: RecordingEngine.Request, report: @escaping @Sendable (RecordingEngine.Event) -> Void) throws {
+    init(
+        _ request: RecordingEngine.Request,
+        names: SpeakerNames,
+        report: @escaping @Sendable (RecordingEngine.Event) -> Void
+    ) throws {
+        self.names = names
         try Self.checkPermissions()
         try FileManager.default.createDirectory(at: request.directory, withIntermediateDirectories: true)
         let (audio, transcript) = RecordingFolder.freePaths(
@@ -173,13 +192,13 @@ private final class Recording: @unchecked Sendable {
     /// started, leaves no transcript behind.
     private func transcribe(_ request: RecordingEngine.Request) {
         // Not `self`, which would keep the recording, and its captures, until the transcript is finished.
-        let (input, isDiscarded, disposal, report, busy, switches) = (
-            pipe.fileHandleForReading, isDiscarded, disposal, report, busy, switches
+        let (input, isDiscarded, disposal, report, busy, switches, names) = (
+            pipe.fileHandleForReading, isDiscarded, disposal, report, busy, switches, names
         )
         // Opened now, before saving can delete it: a transcript switched to another language reads it from the start.
         let recording = try? FileHandle(forReadingFrom: OutputFile(path: audio.path).partialURL)
         let transcript = disposal.transcript
-        report(.transcriptStarted)
+        report(.transcriptStarted(transcript))
         Task.detached(priority: .userInitiated) {
             defer {
                 withExtendedLifetime(busy) {}
@@ -194,6 +213,7 @@ private final class Recording: @unchecked Sendable {
                     to: transcript,
                     language: request.language,
                     switches: switches,
+                    names: names,
                     identifyingSpeakersIn: request.identifiesSpeakers ? AppSettings.speakers : nil,
                     handlers: LiveTranscriptHandlers(
                         onLine: { report(.line($0, isYours: $1)) },

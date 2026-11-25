@@ -15,7 +15,7 @@ extension AppModel {
             case .saved(let url): "saved \(url.path)"
             case .message(let message): message
             case .voiceProcessing(let isOn): isOn ? "mic on voice processing" : "mic off voice processing"
-            case .transcriptStarted: "transcript started"
+            case .transcriptStarted(let url): "transcript started: \(url.path)"
             case .transcriptFinished(let error): error == nil ? "transcript finished" : nil
             case .audioTrashed(let audio, _, _): "moved \(audio.lastPathComponent) to the Trash, transcribed"
             case .rewritten(let lines): "transcript written again by who turned out to speak: \(lines.count) lines"

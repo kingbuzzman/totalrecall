@@ -58,6 +58,18 @@ struct Noise {
         (0..<count).map { _ in amplitude * next() }
     }
 
+    /// Noise that comes and goes like speech: bursts of 0.1 to 0.6 s, each as loud as a share of `amplitude` of its
+    /// own, between pauses of up to 0.4 s.
+    mutating func speech(_ count: Int, amplitude: Float) -> [Float] {
+        var speech: [Float] = []
+        while speech.count < count {
+            let burst = Int(sampleRate * Double(0.35 + 0.25 * next()))
+            speech += samples(burst, amplitude: amplitude * (0.55 + 0.45 * next()))
+            speech += [Float](repeating: 0, count: Int(sampleRate * Double(0.2 + 0.2 * next())))
+        }
+        return Array(speech.prefix(count))
+    }
+
     private mutating func next() -> Float {
         state = state &* 6_364_136_223_846_793_005 &+ 1_442_695_040_888_963_407
         return Float(Int32(truncatingIfNeeded: state >> 32)) / Float(Int32.max)

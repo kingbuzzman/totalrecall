@@ -11,21 +11,30 @@ import SwiftUI
 /// It follows the latest line while it is scrolled to the bottom: new lines, and the view getting shorter, keep it
 /// there, as whether it is at the bottom is looked at just before each, while nothing has moved yet. Scrolled up, it
 /// stays put.
+///
+/// Rows are selected, several at once, to copy (⌘C) or to change who said them from the menu a right click opens.
 struct TranscriptTable: NSViewRepresentable {
     let lines: [TranscriptLine]
+    var marks: [Int: Mark] = [:]
     /// Set to whether it is scrolled to the bottom, as the user scrolls.
     @Binding var isAtBottom: Bool
     /// Changed to scroll to the latest line, such as from a button.
     let scrollToLatestRequests: Int
+    var menu: (IndexSet) -> [MenuEntry] = { _ in [] }
+    /// Told the rows selected whenever they change.
+    var onSelect: (IndexSet) -> Void = { _ in }
 
     func makeCoordinator() -> Coordinator {
         Coordinator()
     }
 
     func makeNSView(context: Context) -> FollowingScrollView {
-        let table = NSTableView()
+        let table = CopyingTableView()
         table.style = .plain
-        table.selectionHighlightStyle = .none
+        table.allowsMultipleSelection = true
+        table.copiedText = { [weak coordinator = context.coordinator] rows in coordinator?.text(of: rows) ?? "" }
+        table.menu = NSMenu()
+        table.menu?.delegate = context.coordinator
         table.intercellSpacing = NSSize(width: 12, height: 0)
         table.gridStyleMask = []
         table.columnAutoresizingStyle = .lastColumnOnlyAutoresizingStyle
@@ -61,7 +70,9 @@ struct TranscriptTable: NSViewRepresentable {
             // Not while SwiftUI is updating its views, which this is called from.
             DispatchQueue.main.async { if self.isAtBottom != isAtBottom { self.isAtBottom = isAtBottom } }
         }
-        coordinator.show(lines)
+        coordinator.menuEntries = menu
+        coordinator.onSelect = { rows in DispatchQueue.main.async { onSelect(rows) } }
+        coordinator.show(lines, marks: marks)
         if coordinator.scrollToLatestRequests != scrollToLatestRequests {
             coordinator.scrollToLatestRequests = scrollToLatestRequests
             scrollView.scrollToBottom()
@@ -78,7 +89,7 @@ struct TranscriptTable: NSViewRepresentable {
     }
 
     @MainActor
-    final class Coordinator: NSObject, NSTableViewDataSource, NSTableViewDelegate {
+    final class Coordinator: NSObject, NSTableViewDataSource, NSTableViewDelegate, NSMenuDelegate {
         /// Around each row, and between its lines' words and the row's edge.
         static let verticalPadding = 5.0
         static let font = NSFont.systemFont(ofSize: NSFont.systemFontSize)
@@ -87,14 +98,19 @@ struct TranscriptTable: NSViewRepresentable {
 
         var scrollToLatestRequests = 0
         var onScroll: ((Bool) -> Void)?
-        private var lines: [TranscriptLine] = []
+        var menuEntries: (IndexSet) -> [MenuEntry] = { _ in [] }
+        var onSelect: (IndexSet) -> Void = { _ in }
+        fileprivate var lines: [TranscriptLine] = []
+        fileprivate var marks: [Int: Mark] = [:]
+        /// The menu's items' actions, while it is open.
+        fileprivate var menuActions: [() -> Void] = []
         /// Each line's speaker's color, among their side's, numbered as they first speak.
         private var colorNumbers: [Int] = []
         private var colors = SpeakerColors()
         /// Each row's height, for the text column's width it was measured at.
         private var heights: [CGFloat] = []
         private var measuredWidth: CGFloat = 0
-        private weak var table: NSTableView?
+        fileprivate weak var table: NSTableView?
         private weak var scrollView: FollowingScrollView?
 
         func attach(table: NSTableView, scrollView: FollowingScrollView) {
@@ -114,10 +130,22 @@ struct TranscriptTable: NSViewRepresentable {
             )
         }
 
-        /// Shows `newLines`: adds the lines after those shown, following them if at the bottom, or shows them afresh,
-        /// as for a new recording.
-        func show(_ newLines: [TranscriptLine]) {
-            guard let table, let scrollView, newLines != lines else { return }
+        /// Shows `newLines`, marked as `newMarks` say: adds the lines after those shown, following them if at the
+        /// bottom, or shows them afresh, as for a new recording or lines said by someone else now, none selected.
+        func show(_ newLines: [TranscriptLine], marks newMarks: [Int: Mark]) {
+            guard let table else { return }
+            if newMarks != marks {
+                let changed = Set(marks.keys).symmetricDifference(newMarks.keys).union(
+                    newMarks.keys.filter { marks[$0] != newMarks[$0] }
+                )
+                marks = newMarks
+                let rows = IndexSet(changed.filter { $0 < lines.count })
+                table.reloadData(forRowIndexes: rows, columnIndexes: IndexSet(integersIn: 0..<table.numberOfColumns))
+                for row in rows {
+                    (table.rowView(atRow: row, makeIfNecessary: false) as? TintedRowView)?.tint = tint(ofRow: row)
+                }
+            }
+            guard let scrollView, newLines != lines else { return }
             let follows = scrollView.isAtBottom
             if newLines.count > lines.count, Array(newLines.prefix(lines.count)) == lines {
                 let added = lines.count..<newLines.count
@@ -131,6 +159,7 @@ struct TranscriptTable: NSViewRepresentable {
                 colors = SpeakerColors()
                 colorNumbers = lines.map { colors.number(for: $0) }
                 table.reloadData()
+                table.deselectAll(nil)
             }
             if follows { scrollView.scrollToBottom() }
         }
@@ -168,6 +197,12 @@ struct TranscriptTable: NSViewRepresentable {
             SpeakerPalette.color(lines[row].side, row < colorNumbers.count ? colorNumbers[row] : 0)
         }
 
+        /// A row's tint: by who spoke it, or the accent color when marked.
+        private func tint(ofRow row: Int) -> NSColor? {
+            if marks[row] != nil { return NSColor.controlAccentColor.withAlphaComponent(0.25) }
+            return row < lines.count && lines[row].side != .unknown ? color(ofRow: row).withAlphaComponent(0.12) : nil
+        }
+
         func numberOfRows(in tableView: NSTableView) -> Int {
             lines.count
         }
@@ -187,8 +222,13 @@ struct TranscriptTable: NSViewRepresentable {
             case Column.time:
                 field.stringValue = line.time
             case Column.speaker:
-                field.stringValue = line.speaker
-                field.textColor = color(ofRow: row)
+                if case .found(let name) = marks[row] {
+                    field.stringValue = "→ \(name)"
+                    field.textColor = .controlAccentColor
+                } else {
+                    field.stringValue = line.speaker
+                    field.textColor = color(ofRow: row)
+                }
             default:
                 field.stringValue = line.text
             }
@@ -200,16 +240,15 @@ struct TranscriptTable: NSViewRepresentable {
             let rowView =
                 tableView.makeView(withIdentifier: TintedRowView.identifier, owner: nil) as? TintedRowView
                 ?? TintedRowView()
-            rowView.tint =
-                row < lines.count && lines[row].side != .unknown
-                ? color(ofRow: row).withAlphaComponent(0.12) : nil
+            rowView.tint = tint(ofRow: row)
             return rowView
         }
 
         /// A cell of a column, its words inset from the row's top by the padding its height was measured with.
         private static func makeCell(_ identifier: NSUserInterfaceItemIdentifier) -> NSTableCellView {
             let field = NSTextField(wrappingLabelWithString: "")
-            field.isSelectable = true
+            // Rows are selected rather than words, to copy whole lines or change who said them.
+            field.isSelectable = false
             field.drawsBackground = false
             field.translatesAutoresizingMaskIntoConstraints = false
             switch identifier {
@@ -236,6 +275,76 @@ struct TranscriptTable: NSViewRepresentable {
             ])
             return cell
         }
+    }
+}
+
+/// Marking lines, and the menu a right click opens.
+extension TranscriptTable {
+    /// A line marked while finding someone's lines by voice: picked as theirs or not, or found to sound like `name`.
+    enum Mark: Equatable {
+        case picked
+        case found(String)
+    }
+
+    /// An item of the menu a right click opens.
+    enum MenuEntry {
+        case item(String, isEnabled: Bool = true, action: () -> Void)
+        case separator
+    }
+}
+
+extension TranscriptTable.Coordinator {
+    /// The rows' lines, as the text file has them, for the clipboard.
+    func text(of rows: IndexSet) -> String {
+        rows.filter { $0 < lines.count }.map { lines[$0].written + "\n" }.joined()
+    }
+
+    func tableViewSelectionDidChange(_ notification: Notification) {
+        if let table { onSelect(table.selectedRowIndexes) }
+    }
+
+    /// The menu for the rows right-clicked: those selected, if the click is on one of them; else the one clicked,
+    /// which is selected.
+    func menuNeedsUpdate(_ menu: NSMenu) {
+        menu.removeAllItems()
+        menuActions = []
+        guard let table, table.clickedRow >= 0, table.clickedRow < lines.count else { return }
+        if !table.selectedRowIndexes.contains(table.clickedRow) {
+            table.selectRowIndexes(IndexSet(integer: table.clickedRow), byExtendingSelection: false)
+        }
+        for entry in menuEntries(table.selectedRowIndexes) {
+            switch entry {
+            case .separator:
+                menu.addItem(.separator())
+            case .item(let title, let isEnabled, let action):
+                let item = NSMenuItem(
+                    title: title,
+                    action: isEnabled ? #selector(chose(_:)) : nil,
+                    keyEquivalent: ""
+                )
+                item.target = self
+                item.tag = menuActions.count
+                item.isEnabled = isEnabled
+                menuActions.append(action)
+                menu.addItem(item)
+            }
+        }
+    }
+
+    @objc fileprivate func chose(_ item: NSMenuItem) {
+        if menuActions.indices.contains(item.tag) { menuActions[item.tag]() }
+    }
+
+}
+
+/// A table whose selected rows Copy puts on the clipboard, as `copiedText` has them.
+private final class CopyingTableView: NSTableView {
+    var copiedText: (IndexSet) -> String = { _ in "" }
+
+    @objc func copy(_ sender: Any?) {
+        guard !selectedRowIndexes.isEmpty else { return }
+        NSPasteboard.general.clearContents()
+        NSPasteboard.general.setString(copiedText(selectedRowIndexes), forType: .string)
     }
 }
 

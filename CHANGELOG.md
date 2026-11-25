@@ -4,6 +4,10 @@ Each release's notes on GitHub come from its section here (see `.github/workflow
 
 ## Unreleased
 
+### totalrecall
+
+- Fixed: speakers heard by the microphone more than 0.12 s late (up to 3 s) were left in; the echo is now found and removed.
+
 ### transcribe
 
 - Fixed: someone taken for a known person once kept being taken for them; their clips must now agree too.
@@ -13,6 +17,11 @@ Each release's notes on GitHub come from its section here (see `.github/workflow
 
 - Fixed: a recording that started silent lost the You/Them split, so its transcript had unlabeled lines.
 - People: a clip's menu moves it to who it is, or to a new person.
+- Transcript window: right-click lines to change who said them, in transcript.txt too; Open… does it for older ones.
+- While recording, name a speaker from the right-click menu; when the call ends, they're saved under that name.
+- Find More Lines in This Voice sorts a speaker's lines by voice, for two people given one name.
+- The names offered include the meeting's guests on the calendar.
+- Transcript lines are selected whole; ⌘C copies them.
 
 ## 0.7.0
 

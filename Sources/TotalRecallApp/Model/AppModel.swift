@@ -25,6 +25,11 @@ final class AppModel {
     var usesVoiceProcessing = false
     /// The transcript being switched to another language, while it is (see AppModel+Transcript.swift).
     var languageSwitch: LanguageSwitchStage?
+    /// Where the transcript shown comes from, and who may say its lines; finding by voice the lines of a speaker that
+    /// are someone else's, while it is, and its work (see AppModel+Speakers.swift).
+    var shown = ShownTranscript()
+    var voiceSearch: VoiceSearch?
+    @ObservationIgnored var voiceSearchTask: Task<Void, Never>?
     let speech = SpeechModels()
     /// Recordings being saved, after they stopped, and transcripts going on, including the one being recorded, until
     /// their last words are written. Saving is counted in AppModel+UnsavedRecordings.swift too.
@@ -204,6 +209,7 @@ final class AppModel {
         transcript = []
         liveText = ""
         lastMessage = ""
+        followLatestRecording(identifyingSpeakers: AppSettings.identifiesSpeakers, invited: meeting.scheduled)
         usesVoiceProcessing = false
         languageSwitch = nil
         state = .starting
@@ -267,16 +273,17 @@ final class AppModel {
             notifier.post(title: "Could not save the recording", body: reason)
             becameIdleIfDone()
         case .line, .rewritten, .liveText, .transcriptRestarted, .transcriptCaughtUp, .languageSwitchFailed:
-            if isLatest { followTranscript(event) }
+            if isLatest, shown.opened == nil { followTranscript(event) }
         case .message(let message):
             if isLatest { lastMessage = message }
         case .voiceProcessing(let isOn):
             if isLatest { usesVoiceProcessing = isOn }
-        case .transcriptStarted:
+        case .transcriptStarted(let url):
             transcribingCount += 1
+            if isLatest, shown.opened == nil { shown.file = url }
         case .transcriptFinished(let error):
             transcribingCount -= 1
-            if isLatest { languageSwitch = nil }
+            if isLatest { transcriptEnded() }
             if let error {
                 log.error("transcript stopped: \(error, privacy: .public)")
                 if isLatest { lastMessage = "The transcript stopped: \(error)" }

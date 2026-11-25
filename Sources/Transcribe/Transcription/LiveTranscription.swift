@@ -76,29 +76,56 @@ package final class LanguageSwitch: Sendable {
     }
 }
 
+/// Names the people of a live transcript (`transcribeLive`) while it goes on, as whoever is listening tells who they
+/// are: each speaker's lines go by the name from then on, and once the call is over, whoever they turn out to be is
+/// named it (see `SpeakerIdentifier.conclude`). A transcript started over in another language starts over without them.
+package final class SpeakerNames: Sendable {
+    /// Who tells the people of each channel apart, and whether it is your microphone.
+    private let identifiers = OSAllocatedUnfairLock<[(isYours: Bool, identifier: SpeakerIdentifier)]>(initialState: [])
+
+    package init() {}
+
+    /// Names whoever the transcript calls `label`, on your microphone if `isYours`, else on the other channel. False if
+    /// nobody goes by it there, as when speakers are not told apart, or the call is over.
+    package func name(_ label: String, isYours: Bool, as name: String) -> Bool {
+        var named = false
+        for channel in identifiers.withLock({ $0 }) where channel.isYours == isYours {
+            if channel.identifier.name(label, as: name) { named = true }
+        }
+        return named
+    }
+
+    func use(_ transcribers: [SpeakerTranscriber]) {
+        let made = transcribers.compactMap { transcriber in
+            transcriber.identifier.map { (isYours: transcriber.speaker == .you, identifier: $0) }
+        }
+        identifiers.withLock { $0 = made }
+    }
+}
+
 /// A live transcript of the WAV stream `input` carries, such as the one a recording made in the same app writes into
 /// a pipe, until the stream ends: each line, as it settles, goes to `textURL` and `handlers`, as do the words still
 /// being recognized. Given `identifyingSpeakersIn`, people are told apart by voice and remembered in the database there.
 /// Given `recording`, the 16-bit PCM CAF file the stream is recorded into, open from the start, and switched to another
 /// language through `switches`, the transcript starts over in it, reading the recording from its start, written to
 /// `textURL` afresh, and goes on live, following the recording as it grows, once it catches up (see `LiveAudio`).
-/// Throws if transcribing cannot start or fails part way; the text file then has what was transcribed until then.
+/// Through `names`, the people told apart are named as it goes on. Throws if transcribing cannot start or fails part
+/// way; the text file then has what was transcribed until then.
 package func transcribeLive(
     from input: FileHandle,
     recordedIn recording: FileHandle? = nil,
     to textURL: URL,
     language: String?,
     switches: LanguageSwitch = LanguageSwitch(),
+    names: SpeakerNames = SpeakerNames(),
     identifyingSpeakersIn speakers: URL?,
     handlers: LiveTranscriptHandlers
 ) async throws {
     var options = Options()
     options.language = language?.nonEmpty ?? options.language
     options.isSplit = true
-    if let speakers {
-        options.identifiesSpeakers = true
-        options.speakers = speakers
-    }
+    options.identifiesSpeakers = speakers != nil
+    options.speakers = speakers ?? options.speakers
     let audio = LiveAudio(stream: try WAVStreamReader(handle: input), recording: recording)
     defer { audio.close() }
     var generation = switches.generation
@@ -129,6 +156,7 @@ package func transcribeLive(
             }
         )
         output.onTranscribers = { made in transcribers.withLock { $0 = made } }
+        output.names = names
         output.isAbandoned = { reader.wasStopped }
         let catchingUp =
             isRestart

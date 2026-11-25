@@ -15,6 +15,8 @@ struct TranscriptionOutput {
     let onSaveFailure: (any Error) -> Void
     /// Gets the recognizers once they are made, to follow how far they have listened.
     var onTranscribers: ([SpeakerTranscriber]) -> Void = { _ in }
+    /// Names the people they tell apart as it goes on.
+    var names: SpeakerNames?
     /// Says, once the audio has ended, whether the transcript was given up part way, to be made again: it is then not
     /// written again by who turned out to speak, nor are the people heard remembered.
     var isAbandoned: () -> Bool = { false }
@@ -46,6 +48,7 @@ func transcribe(
         voices: voices
     )
     output.onTranscribers(transcribers)
+    output.names?.use(transcribers)
     let textFile = try textURL.map(createTextFile)
     // Each line goes out the moment it settles, in that order. For a file, the two speakers' recognizers race through
     // it independently, so their lines can come out of time order.

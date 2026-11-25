@@ -1,0 +1,58 @@
+# To do
+
+- **Speaker identification: rebuild it, with an interface.** In order, each step feeding the next:
+  1. ~~**Model**~~: done. Benchmarked against ReDimNet b2/b5 and ResNet293-LM on LibriSpeech and the AMI meetings
+     through call-quality Opus: none beats the current WeSpeaker ResNet34-LM on real meetings. Kept; prints are
+     labelled by model.
+  2. ~~**Database**~~: done. People → voices → clips; the app's in Application Support, `transcribe`'s in
+     ~/.transcribe. That old file still holds the earlier layout's tables beside the new ones; delete it to start clean.
+  3. **Clip collector:** mostly done. A clip is 5–15 s of one person talking alone, as the segmentation model hears
+     it, without a pause over 0.5 s, its print clearly that person's once the call is over; a new person is saved only
+     with a clip. Missing:
+     - keep the 20 clips spread across calls, not just the 20 longest (clips record which call they came from);
+     - re-print everyone's clips when the model changes (each clip has its print now, saved from the call; clips kept
+       before that have none, and are never flagged).
+  4. **Identifier:** who talks when is done (segmentation model, regrouped when the call ends, transcript rewritten).
+     Recognizing someone now needs their clips to agree with their voice (one voice drifted to someone else's,
+     2026-11-24). Missing: recognize people by their clips alone, not the running average of each voice's
+     prints, whose old weight is capped at 100 so one long call outweighs the rest; save who spoke when,
+     per recording, next to the transcript (spans, person, a waveform sketch), for the timeline. Calendar attendees may
+     narrow candidates, never decide alone (they're offered as names in the transcript window now).
+  5. **People window:** mostly done (list, play a person or a clip, rename, merge with a % and a warning, forget,
+     flag, remove or move a clip that sounds like someone else, to them or a new person, drop a recording to learn its
+     voices). Missing:
+     - confirm renaming saves (now saved as it's typed; untested by hand).
+  6. **Timeline:** each channel's waveform with color-coded blocks per person, like iMovie's tracks; click to play,
+     reassign a block to fix it, which also makes it a sure clip of that person. The transcript window reassigns lines
+     now (by hand, or by voice from a few marked), but only in the text: it doesn't teach People yet.
+
+- **Voice math in one place:** `SpeakerIdentifier+Remembering` and `SpeakerDatabase` each do it their own way. The
+  weighted average of two prints is in both `save()` and `foldVoices` (one caps the old weight at 100 prints, the
+  other doesn't); "who is nearest, within a cutoff" is in `recognize()`, `unify()` and `owner(of:)`; and the cutoffs
+  (`sameVoice`, `samePerson`, `soundAlike`, `clipLimit`) are split across both, which let recognizing (0.45) drift
+  looser than merging (0.35). Move them into one type both call; keep the cap and the per-caller rules as parameters.
+
+- **Speaker identification on your microphone:** decide whether to keep it. It's for a mic shared with someone in the
+  room; without it, your mic is always "You", and it uses less CPU.
+
+- **CPU and memory:** identifying speakers costs about 2.2% of a core live, both channels, and 200 MB, on top of
+  transcribing; aim for under 1%. Nearly all of it is the segmentation model's LSTMs on the CPU (they don't run on the
+  Neural Engine; voice prints do). Levers, each to benchmark: the model in 16 bits (about 30% less CPU, 0.3% of frames
+  change), or no identification on your microphone (half; see above).
+
+- **⌘P with the menu open:** `HiddenPeopleItem` is an AppKit workaround to keep the item hidden, and untested. Replace
+  it with a visible "People… ⌘P" menu item, or confirm it works.
+
+- **Dead code:** `ClipCutter.swift` and `ClipCutterTests.swift`, unused since clips come from the segmentation model;
+  delete them. And the echo canceller's warm-up on audio from before the recording (`EchoCanceller.warmUp`,
+  `Recorder.pendingWarmUp`) no longer runs, as recording starts the moment the captures do. Remove it.
+
+- **People saved before today** count their prints at 1.5 s each (a print is 5 s now, so the People window overstates
+  how long they were heard), keep separate voices from earlier merges until merged again, and have clips without
+  prints, which are never flagged. Forget them, or clear the databases, and let recordings learn them again.
+
+- **`transcribe` on a file it can't open** says "The operation couldn't be completed (com.apple.coreaudio.avfaudio
+  error 2003334207)"; say that the file doesn't exist, or isn't audio.
+
+- **Quiet microphone in the 2026-11-13 recording** (−50 dB, the speakers bleeding into it 70 ms late): record a minute
+  with `TOTALRECALL_RAW=1` in the same setup to tell the setup from the echo canceller's processing.
