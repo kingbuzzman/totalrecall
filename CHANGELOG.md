@@ -8,6 +8,7 @@ Each release's notes on GitHub come from its section here (see `.github/workflow
 
 - Fixed: speakers heard by the microphone more than 0.12 s late (up to 3 s) were left in; the echo is now found and removed.
 - Echo cancelling tunes itself to the room: it tries settings side by side and keeps the one that removes the most echo.
+- Recordings say which version made them ("encoding application"), in .m4a, .caf and the formats ffmpeg writes.
 
 ### transcribe
 

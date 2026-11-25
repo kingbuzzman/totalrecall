@@ -248,7 +248,7 @@ package final class RecordingSession {
         } catch {
             status.announce("encoding while recording failed (\(error.localizedDescription)); converting the recording")
         }
-        try output.save(encoded: encoded)
+        try output.save(encoded: encoded, software: recordingSoftware)
         say("Saved \(output.url.path)")
     }
 

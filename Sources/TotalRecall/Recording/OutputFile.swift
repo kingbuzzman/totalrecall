@@ -64,21 +64,25 @@ package struct OutputFile {
 
     /// Saves the output file, then deletes the partial recording: from `encoded`, the recording already encoded while
     /// it was recorded, when there is one; otherwise by converting the partial recording to the format the extension
-    /// names.
-    package func save(encoded: URL? = nil) throws {
+    /// names. With `software`, what recorded it, it is written into the file and the raw audio, where their formats
+    /// have a place for it (`writeSoftware(_:into:)`): not for a recording found after a crash, which this version may
+    /// not have recorded.
+    package func save(encoded: URL? = nil, software: String? = nil) throws {
         try? FileManager.default.removeItem(at: url)
         let fileExtension = url.pathExtension.lowercased()
         if let encoded {
             try FileManager.default.moveItem(at: encoded, to: url)
         } else if fileExtension == "caf" {
             try FileManager.default.moveItem(at: partialURL, to: url)
-            return
         } else if let settings = nativeSettings(forExtension: fileExtension) {
             try transcode(partialURL, to: url, settings: settings)
         } else {
-            try transcodeWithFFmpeg(partialURL, to: url)
+            try transcodeWithFFmpeg(partialURL, to: url, software: software)
         }
-        try FileManager.default.removeItem(at: partialURL)
+        if encoded != nil || fileExtension != "caf" { try FileManager.default.removeItem(at: partialURL) }
+        guard let software else { return }
+        writeSoftware(software, into: url)
+        if let rawURL { writeSoftware(software, into: rawURL) }
     }
 }
 
@@ -107,15 +111,15 @@ private func transcode(_ source: URL, to destination: URL, settings: [String: An
     output.close()
 }
 
-private func transcodeWithFFmpeg(_ source: URL, to destination: URL) throws {
+private func transcodeWithFFmpeg(_ source: URL, to destination: URL, software: String?) throws {
     guard let ffmpeg = findFFmpeg() else {
         throw MessageError("saving .\(destination.pathExtension) needs ffmpeg (brew install ffmpeg)")
     }
     let process = Process()
     process.executableURL = ffmpeg
-    process.arguments = [
-        "-nostdin", "-hide_banner", "-loglevel", "error", "-y", "-i", source.path, destination.path,
-    ]
+    process.arguments =
+        ["-nostdin", "-hide_banner", "-loglevel", "error", "-y", "-i", source.path]
+        + (software.map(ffmpegArguments(software:)) ?? []) + [destination.path]
     try process.run()
     process.waitUntilExit()
     if process.terminationStatus != 0 {

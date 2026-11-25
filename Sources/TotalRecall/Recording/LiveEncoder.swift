@@ -123,10 +123,11 @@ final class FFmpegEncoder: Encoder {
     init(ffmpeg: URL, writingTo url: URL) throws {
         let pipe = Pipe()
         process.executableURL = ffmpeg
-        process.arguments = [
-            "-hide_banner", "-loglevel", "error", "-y", "-f", "f32le", "-ar", "\(Int(sampleRate))", "-ac", "2",
-            "-i", "pipe:0", url.path,
-        ]
+        process.arguments =
+            [
+                "-hide_banner", "-loglevel", "error", "-y", "-f", "f32le", "-ar", "\(Int(sampleRate))", "-ac", "2",
+                "-i", "pipe:0",
+            ] + ffmpegArguments(software: recordingSoftware) + [url.path]
         process.standardInput = pipe
         process.standardOutput = FileHandle.nullDevice
         process.standardError = FileHandle.nullDevice
