@@ -64,18 +64,23 @@ final class RecordingEngine: Sendable {
     }
 
     private let queue = DispatchQueue(label: "totalrecall.app.recording")
+    /// How echo is cancelled, as Settings asks, and what the canceller does: the same for every recording and check.
+    let echo = EchoTuning(mode: AppSettings.echoMode)
     /// The recording going on; only used on `queue`.
     nonisolated(unsafe) private var current: Recording?
+    /// Settings listening to the microphone and the call, with no recording going on; only used on `queue`.
+    nonisolated(unsafe) private var check: RecordingSession?
     /// The names of the latest recording's people, kept past its stop, while its transcript goes on.
     private let names = OSAllocatedUnfairLock<SpeakerNames?>(initialState: nil)
 
     /// Starts a recording into a free rec.EXT and transcript.txt in `request.directory`.
     func start(_ request: Request, events: @escaping @Sendable (Int, Event) -> Void) {
         queue.async { [self] in
+            endCheck()
             let report: @Sendable (Event) -> Void = { event in events(request.id, event) }
             do {
                 let names = SpeakerNames()
-                current = try Recording(request, names: names, report: report)
+                current = try Recording(request, names: names, echo: echo, report: report)
                 self.names.withLock { $0 = names }
             } catch {
                 report(.failedToStart(error.localizedDescription))
@@ -99,6 +104,37 @@ final class RecordingEngine: Sendable {
     /// Its transcript goes on after the recording stops, until the call is concluded, and so can still be named then.
     func nameSpeaker(_ label: String, isYours: Bool, as name: String) {
         _ = names.withLock { $0 }?.name(label, isYours: isYours, as: name)
+    }
+
+    /// Listens to the microphone, preferring `microphone`, and the call, cancelling echo as a recording would, with
+    /// nothing kept, so Settings can show how it does; unless recording, when the recording shows it. Says on the main
+    /// queue why it could not start.
+    func checkEcho(microphone: String?, failed: @escaping @MainActor @Sendable (String) -> Void) {
+        queue.async { [self] in
+            guard current == nil, check == nil else { return }
+            do {
+                try Recording.checkPermissions()
+                var options = Options()
+                options.microphoneQuery = microphone.flatMap { InputDevice.matching($0).isEmpty ? nil : $0 }
+                let session = try RecordingSession(options: options, destination: .nowhere, echo: echo) { _ in }
+                try session.start()
+                check = session
+            } catch {
+                let reason = error.localizedDescription
+                DispatchQueue.main.async { failed(reason) }
+            }
+        }
+    }
+
+    /// Stops listening for Settings.
+    func stopCheckingEcho() {
+        queue.async { [self] in endCheck() }
+    }
+
+    /// Runs on `queue`.
+    private func endCheck() {
+        try? check?.stop()
+        check = nil
     }
 
     /// Stops the recording going on, if any, and saves it in the background; then calls `done` on the main queue, after
@@ -133,6 +169,7 @@ private final class Recording: @unchecked Sendable {
     init(
         _ request: RecordingEngine.Request,
         names: SpeakerNames,
+        echo: EchoTuning,
         report: @escaping @Sendable (RecordingEngine.Event) -> Void
     ) throws {
         self.names = names
@@ -155,7 +192,7 @@ private final class Recording: @unchecked Sendable {
         // Once the transcriber has stopped reading, a write fails rather than killing the app.
         _ = fcntl(pipe.fileHandleForWriting.fileDescriptor, F_SETNOSIGPIPE, 1)
         let destination = Destination(path: audio.path, streams: true, streamHandle: pipe.fileHandleForWriting)
-        session = try RecordingSession(options: options, destination: destination) { text in
+        session = try RecordingSession(options: options, destination: destination, echo: echo) { text in
             for line in text.split(separator: "\n") where !line.isEmpty {
                 report(.message(String(line).replacing(#/^totalrecall: /#, with: "")))
             }
@@ -172,7 +209,7 @@ private final class Recording: @unchecked Sendable {
     }
 
     /// Asks for the permissions recording needs, the first time, and throws if either is not given.
-    private static func checkPermissions() throws {
+    static func checkPermissions() throws {
         guard requestSystemAudioAccess() else {
             throw MessageError(
                 "TotalRecall may not record system audio. Allow it in System Settings › Privacy & Security › "

@@ -105,6 +105,12 @@ need icalbuddy.
   While it records, the menu bar icon has a red dot; the transcript window's dot blinks, and stops it when clicked.
 - The transcript window's language menu switches a meeting to another language as it's recorded: the recording goes
   on, and the transcript starts over in that language, from the start, then carries on live.
+- Right-click lines in the transcript window to say who said them, picking from the names in it, the meeting's guests
+  on the calendar, and the people remembered, or typing one. While it records, **Name** a speaker: their lines go by
+  that name, and once the call ends, whoever they are is saved under it. Once the transcript is done, or for one
+  opened with **Open…**, change who said the lines selected, or every line of a speaker, in `transcript.txt` itself.
+  For two people given one name, mark a few lines of each and **Find More Lines in This Voice** sorts the rest by
+  voice, from the recording, if it's still there.
 - **Settings** has a tab each for where recordings go (`~/Meetings` by default) and when they start, which calendars,
   the format and the mic, the transcript's language, by default and for each calendar, and identifying speakers, and
   the version. Recordings go in the same tree `record-meetings` uses: `CALENDAR/WEEK-YEAR/MM-DD/HHhMM-name/` for a
@@ -210,7 +216,8 @@ Both tools also take `--version` and `--help`.
 - **AirPods sound lower quality.** Their Bluetooth call profile records at about 24 kHz. That's fine for transcripts,
   but the Mac mic is clearer in a quiet room.
 - **Headphones beat echo cancellation.** Echo cancellation reduces the "everyone twice" effect a lot, but not
-  completely.
+  completely. It tunes itself to how late your speakers reach the mic and how long the room echoes; in the app,
+  Settings › Recording › Echo shows it working live, and lets you set the delay by hand.
 - **The first transcription in a language takes longer** while Apple's speech model downloads.
 - **Tell people you're recording.** Some places require everyone's consent; see [Recording laws](#recording-laws).
 

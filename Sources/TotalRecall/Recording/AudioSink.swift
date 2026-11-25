@@ -9,6 +9,12 @@ protocol AudioSink: AnyObject {
     func close()
 }
 
+/// Keeps nothing: for audio only listened to.
+final class NoSink: AudioSink {
+    func write(left: [Float], right: [Float], count: Int) throws {}
+    func close() {}
+}
+
 /// An audio file; by default a 16-bit PCM CAF file, which stays readable if the process dies.
 final class AudioFileSink: AudioSink {
     private var file: AVAudioFile?

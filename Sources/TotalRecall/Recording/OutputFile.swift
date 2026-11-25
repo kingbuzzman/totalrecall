@@ -3,7 +3,7 @@ package import Foundation
 import Shared
 
 /// Where the recording goes: a file, a live WAV stream on stdout (`-`) for another program such as `transcribe -`, or
-/// both (`--stream`).
+/// both (`--stream`); or nowhere, for an app to show how the audio comes in.
 package struct Destination {
     /// The file to save, or nil when only streaming.
     package let file: OutputFile?
@@ -17,7 +17,17 @@ package struct Destination {
         self.streamHandle = streamHandle
     }
 
+    /// Nowhere: the audio is listened to, its echo cancelled, and nothing is kept.
+    package static let nowhere = Destination(file: nil, streams: false, streamHandle: .standardOutput)
+
+    private init(file: OutputFile?, streams: Bool, streamHandle: FileHandle) {
+        self.file = file
+        self.streams = streams
+        self.streamHandle = streamHandle
+    }
+
     var description: String {
+        guard file != nil || streams else { return "nowhere" }
         let stream = streamHandle.fileDescriptor == STDOUT_FILENO ? "stdout" : "the transcript"
         guard let file else { return stream }
         return streams ? "\(file.url.path) and \(stream)" : file.url.path

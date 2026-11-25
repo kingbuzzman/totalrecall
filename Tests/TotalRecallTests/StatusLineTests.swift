@@ -14,7 +14,7 @@ struct StatusLineTests {
             writingTo: CapturingSink(),
             includesMicrophone: microphone,
             isolatesSpeakers: true,
-            cancelsEcho: false
+            echo: nil
         )
         return StatusLine(recorder: recorder, isStreaming: streaming, isTerminal: terminal, write: output.append)
     }

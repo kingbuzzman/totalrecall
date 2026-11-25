@@ -9,7 +9,7 @@ struct CaptureSupervisorTests {
         writingTo: CapturingSink(),
         includesMicrophone: true,
         isolatesSpeakers: true,
-        cancelsEcho: false
+        echo: nil
     )
     let system = FakeSystemCapture()
     let devices = FakeMicrophones(target: macMic)

@@ -58,13 +58,13 @@ final class Recorder {
         rawSink: (any AudioSink)? = nil,
         includesMicrophone: Bool,
         isolatesSpeakers: Bool,
-        cancelsEcho: Bool
+        echo: EchoTuning?
     ) {
         self.sink = sink
         self.rawSink = rawSink
         self.includesMicrophone = includesMicrophone
         self.isolatesSpeakers = isolatesSpeakers
-        echoCanceller = includesMicrophone && cancelsEcho ? EchoCanceller() : nil
+        echoCanceller = includesMicrophone ? echo.map { EchoCanceller(tuning: $0) } : nil
     }
 
     /// Starts the recording at the moment the user is told it started.

@@ -1,176 +1,195 @@
 import Accelerate
-import CSpeexDSP
+import Shared
+import os
 
-/// Removes the system audio that the microphone picks up from the speakers, using the captured system audio as the
-/// echo reference (speexdsp acoustic echo canceller plus residual echo and noise suppression).
+/// Removes the call that the microphone picks up from the speakers, the captured system audio being the echo's
+/// reference (`SpeexStage`), tuned as `tuning` asks, and reports to it what it does:
 ///
-/// The canceller reaches `echoTailSeconds` back. An echo later than that, as `EchoDelay` finds it, gets the system
-/// audio held back until it is `leadFrames` frames ahead of the echo, which leaves the rest of the reach for the room.
+/// - Automatic: every `lookSeconds`, it measures how late the echo comes, and how much is heard and left once cleaned
+///   (`EchoMeasure`). While an echo is heard, it tries other setups alongside, one at a time, on the same audio: the
+///   call held back to just before the echo, a longer reach, for a room that echoes longer, or a shorter one. After
+///   `trialSeconds` at most, it keeps the setup tried if, since it settled, its echo canceller left the microphone
+///   noticeably quieter while the call talked, the voice kept, as soon as it has: the echo canceller alone, as the
+///   suppressor after it also turns down whatever plays while the call does, echo or not. One that lost waits `retrySeconds` to be tried again, twice as long
+///   each time it loses again. Nothing is set for a room: each setup is judged by what it does, there and then.
+/// - Manual: the call is held back to just before the echo, as late as set, and nothing is tried.
 final class EchoCanceller {
-    // Speex needs a power-of-two frame: with 480 (10 ms) its filter diverges and resets every few seconds, cancelling
-    // almost nothing; 1024 (21 ms) converges within about 3 s.
-    static let frameSize = 1024
-    private static let echoTailSeconds = 0.12
-    /// How many frames ahead of the echo the system audio is held back to, and how many it may be, up to
-    /// `furthestFrames`, before being held back again: the echo's loud start and some of the room after it are then
-    /// within the canceller's reach.
-    private static let leadFrames = 2
-    private static let furthestFrames = 4
+    static let frameSize = SpeexStage.frameSize
+    static let frameSeconds = Double(frameSize) / sampleRate
     /// Ambient sound captured before the recording starts, which the noise suppressor learns the background from.
     static let baselineSeconds = 1.0
     private static let baselineFrames = Int(sampleRate * baselineSeconds) / frameSize * frameSize
-    /// Speex's noise suppressor needs about 2 s of a microphone's background hiss to learn it, and lets the hiss through
-    /// until then; without a warm-up, every recording starts with hiss that fades out over those seconds.
-    private static let warmUpFrames = Int(sampleRate * 2.0) / frameSize
+    /// The reaches tried, the shortest first, which it starts with: how long after the echo starts it is removed.
+    static let reaches = [0.12, 0.25, 0.5]
+    /// How late an echo can be found.
+    static let longestLateSeconds = EchoTuning.longestLateSeconds
+    /// How many frames ahead of the echo the call is held back to, so its start is within reach however frames fall.
+    static let leadFrames = 2
+    static let lookSeconds = 2.0
+    static let trialSeconds = 10.0
+    /// How long a setup tried has to settle before it is judged.
+    static let settleSeconds = 4.0
+    static let retrySeconds = 30.0
+    static let longestRetrySeconds = 600.0
 
-    private let echoState: OpaquePointer
-    private let preprocessState: OpaquePointer
-    private var microphoneFrame = [Int16](repeating: 0, count: frameSize)
-    private var speakerFrame = [Int16](repeating: 0, count: frameSize)
-    private var cleanedFrame = [Int16](repeating: 0, count: frameSize)
-    /// Scratch space for converting a frame to 16-bit.
-    private var scaledFrame = [Float](repeating: 0, count: frameSize)
-    private var hasHeardMicrophone = false
-    private var echoDelay = EchoDelay(frameSeconds: Double(frameSize) / sampleRate)
-    /// How many samples the system audio is held back before the canceller takes it, and its last
-    /// `EchoDelay.longestSeconds` to hold it back by, the newest last.
-    private var speakerDelay = 0
-    private var pastSpeaker: [Float] = []
+    let tuning: EchoTuning
+    private(set) var mode: EchoTuning.Mode
+    var stage: SpeexStage
+    /// The setup tried alongside, since which frame, for an echo how many frames late.
+    var trial: (stage: SpeexStage, started: Int, late: Int)?
+    var traces = EchoTraces(
+        kept: Int((EchoTuning.Readings.seconds + longestLateSeconds) / frameSeconds)
+    )
+    /// The frame at which each setup tried last lost, and how many times running it has.
+    var lost: [EchoSetup: (frame: Int, times: Int)] = [:]
+    /// What the last look found: how many frames late the echo is, and how much is heard and left.
+    var found: (late: Int, score: EchoScore?)?
+    /// The delay that fit each look's stretch best, nil where none did, the newest last.
+    var lates: [Int?] = []
+    private var framesSinceLooking = 0
+    /// The call's last `longestLateSeconds`, to hold it back by, the newest last.
+    private var pastCall: [Float] = []
+    private var trialFrame = [Float](repeating: 0, count: frameSize)
 
-    init() {
-        echoState = Self.makeEchoState()
-        preprocessState = speex_preprocess_state_init(Int32(Self.frameSize), Int32(sampleRate))
-        attachEchoState(echoState)
+    init(tuning: EchoTuning = EchoTuning()) {
+        self.tuning = tuning
+        mode = tuning.mode
+        stage = SpeexStage(Self.setup(for: mode, reachSeconds: Self.reaches[0]))
     }
 
-    deinit {
-        speex_preprocess_state_destroy(preprocessState)
-        speex_echo_state_destroy(echoState)
+    /// The setup for `mode`: in manual, the call held back to just before the echo as late as set; otherwise not.
+    static func setup(for mode: EchoTuning.Mode, reachSeconds: Double) -> EchoSetup {
+        guard case .manual(let lateSeconds) = mode else { return EchoSetup(heldBack: 0, reachSeconds: reachSeconds) }
+        return EchoSetup(heldBack: heldBack(forEchoLate: Int(lateSeconds * sampleRate)), reachSeconds: reachSeconds)
+    }
+
+    /// How many samples to hold the call back for an echo `late` samples late.
+    static func heldBack(forEchoLate late: Int) -> Int {
+        max(late - leadFrames * frameSize, 0)
     }
 
     /// Adapts to the audio captured before the recording starts (the pre-roll), discarding the output, so the recording
     /// starts with both stages settled:
     ///
     /// 1. The noise suppressor learns the background from the last `baselineSeconds`, ambient sound captured while the
-    ///    user waits to be told the recording started (so it should hold no speech). It processes their audible frames,
-    ///    repeated as needed, through a throwaway echo canceller: the real one must see every frame exactly once and in
-    ///    order, as repeated or skipped frames can lock its filter onto the wrong delay.
-    /// 2. Both stages then process the whole pre-roll once, in order, so the real echo canceller has been adapting
-    ///    since the captures started and the pre-roll flows straight into the recording.
+    ///    user waits to be told the recording started (so it should hold no speech).
+    /// 2. Both stages then process the whole pre-roll once, in order, so the echo canceller has been adapting since the
+    ///    captures started and the pre-roll flows straight into the recording.
     ///
     /// Both inputs must be the same length and aligned in time, and end where the recording starts.
     func warmUp(microphone: [Float], speaker: [Float]) {
         let wholeFrames = microphone.count / Self.frameSize * Self.frameSize
         let microphone = Array(microphone.suffix(wholeFrames))
         let speaker = Array(speaker.suffix(wholeFrames))
-        warmUpNoiseSuppressor(
+        stage.warmUpNoiseSuppressor(
             microphone: Array(microphone.suffix(Self.baselineFrames)),
-            speaker: Array(speaker.suffix(Self.baselineFrames))
+            call: Array(speaker.suffix(Self.baselineFrames))
         )
         _ = cancel(microphone: microphone, speaker: speaker)
     }
 
-    private func warmUpNoiseSuppressor(microphone: [Float], speaker: [Float]) {
-        let frameStarts = stride(from: 0, to: microphone.count - Self.frameSize + 1, by: Self.frameSize)
-            .filter { !isSilent(microphone, frameAt: $0) }
-        guard !frameStarts.isEmpty else { return }
-        let warmUpEchoState = Self.makeEchoState()
-        attachEchoState(warmUpEchoState)
-        defer {
-            attachEchoState(echoState)
-            speex_echo_state_destroy(warmUpEchoState)
-        }
-        for index in 0..<Self.warmUpFrames {
-            let frameStart = frameStarts[index % frameStarts.count]
-            let frame = speaker[frameStart..<(frameStart + Self.frameSize)]
-            cancelEcho(microphone, frame, frameAt: frameStart, using: warmUpEchoState)
-            speex_preprocess_run(preprocessState, &cleanedFrame)
-        }
-    }
-
     /// Both inputs must be the same length, a multiple of `frameSize`, and aligned in time.
     func cancel(microphone: [Float], speaker: [Float]) -> [Float] {
+        follow(tuning.mode)
         var cleaned = [Float](repeating: 0, count: microphone.count)
         for frameStart in stride(from: 0, to: microphone.count, by: Self.frameSize) {
             let frame = frameStart..<(frameStart + Self.frameSize)
-            if let late = echoDelay.add(microphone: microphone[frame], speaker: speaker[frame]) {
-                follow(echoFramesLate: late)
+            remember(speaker[frame])
+            let echoLeft = stage.cancel(
+                microphone[frame],
+                call: heldBack(as: stage.setup),
+                into: &cleaned,
+                at: frameStart
+            )
+            let tried = trial.map { trial in
+                trial.stage.cancel(microphone[frame], call: heldBack(as: trial.stage.setup), into: &trialFrame, at: 0)
             }
-            cancelEcho(microphone, heldBack(speaker[frame]), frameAt: frameStart, using: echoState)
-            // Silence before the microphone's first sound (a microphone that started after the recording) skips the
-            // noise suppressor, which would learn that the background is silent and undo the warm-up. That frame of
-            // `cleaned` stays silent.
-            if !hasHeardMicrophone && isSilent(microphone, frameAt: frameStart) { continue }
-            hasHeardMicrophone = true
-            speex_preprocess_run(preprocessState, &cleanedFrame)
-            // A plain loop rather than vDSP_vsdiv, which is not correctly rounded; the compiler vectorizes it.
-            cleaned.withUnsafeMutableBufferPointer { cleaned in
-                for offset in 0..<Self.frameSize {
-                    cleaned[frameStart + offset] = Float(cleanedFrame[offset]) / Float(Int16.max)
-                }
+            traces.add(
+                call: EchoMeasure.loudness(of: speaker[frame]),
+                heard: EchoMeasure.loudness(of: microphone[frame]),
+                cleaned: EchoMeasure.loudness(of: cleaned[frame]),
+                echoLeft: (echoLeft, tried)
+            )
+            framesSinceLooking += 1
+            if framesSinceLooking >= Int(Self.lookSeconds / Self.frameSeconds) {
+                framesSinceLooking = 0
+                look()
             }
         }
+        report(frames: microphone.count / Self.frameSize)
         return cleaned
     }
 
-    /// Holds the system audio back further, or less, for an echo `late` frames after it, unless it is held back about
-    /// right already. The canceller starts over: what it learned was for the old delay.
-    private func follow(echoFramesLate late: Int) {
-        let framesAhead = late - speakerDelay / Self.frameSize
-        let wanted = max(late - Self.leadFrames, 0) * Self.frameSize
-        guard wanted != speakerDelay, !(1...Self.furthestFrames).contains(framesAhead) else { return }
-        speakerDelay = wanted
-        speex_echo_state_reset(echoState)
+    /// Goes by `newMode` when it changed: a lateness set by hand holds the call back at once, and ends any trial.
+    private func follow(_ newMode: EchoTuning.Mode) {
+        guard newMode != mode else { return }
+        mode = newMode
+        guard case .manual = newMode else { return }
+        trial = nil
+        let wanted = Self.setup(for: newMode, reachSeconds: stage.setup.reachSeconds)
+        guard wanted != stage.setup else { return }
+        stage.restart(as: wanted)
+        Log.recording.info(
+            "echo: holding the call back \(wanted.heldBackSeconds, format: .fixed(precision: 2)) s, as set"
+        )
     }
 
-    /// The system audio `speakerDelay` samples before `frame`, silence where there is none from that far back.
-    private func heldBack(_ frame: ArraySlice<Float>) -> ArraySlice<Float> {
-        pastSpeaker.append(contentsOf: frame)
-        let kept = Int(sampleRate * EchoDelay.longestSeconds) + Self.frameSize
+    private func remember(_ call: ArraySlice<Float>) {
+        pastCall.append(contentsOf: call)
+        let kept = Int(sampleRate * Self.longestLateSeconds) + Self.frameSize
         // Dropped in batches, so each frame does not move the whole history.
-        if pastSpeaker.count > 2 * kept { pastSpeaker.removeFirst(pastSpeaker.count - kept) }
-        let end = pastSpeaker.count - speakerDelay
+        if pastCall.count > 2 * kept { pastCall.removeFirst(pastCall.count - kept) }
+    }
+
+    /// The call's last frame, held back as `setup` says: silence where there is none from that far back.
+    private func heldBack(as setup: EchoSetup) -> ArraySlice<Float> {
+        let end = pastCall.count - setup.heldBack
         guard end >= Self.frameSize else { return ArraySlice(repeating: 0, count: Self.frameSize) }
-        return pastSpeaker[(end - Self.frameSize)..<end]
+        return pastCall[(end - Self.frameSize)..<end]
     }
 
-    /// Removes the speaker signal's echo from one microphone frame, leaving the result in `cleanedFrame`.
-    private func cancelEcho(
-        _ microphone: [Float],
-        _ speaker: ArraySlice<Float>,
-        frameAt frameStart: Int,
-        using state: OpaquePointer
-    ) {
-        pcm16(microphone[frameStart..<(frameStart + Self.frameSize)], into: &microphoneFrame)
-        pcm16(speaker, into: &speakerFrame)
-        speex_echo_cancellation(state, microphoneFrame, speakerFrame, &cleanedFrame)
+    /// Tells `tuning` how loud each was over the last `frames`, and how it is doing.
+    private func report(frames: Int) {
+        var news = EchoTuning.Readings(frameSeconds: Self.frameSeconds, setup: stage.setup, updated: .now)
+        news.call = Array(traces.call.suffix(frames))
+        news.heard = Array(traces.heard.suffix(frames))
+        news.cleaned = Array(traces.cleaned.suffix(frames))
+        news.trying = trial?.stage.setup
+        news.score = found?.score
+        if let found, found.score?.isHeard == true { news.echoLateSeconds = Double(found.late) * Self.frameSeconds }
+        tuning.report(news)
     }
+}
 
-    /// The noise suppressor also removes the residual echo that this echo canceller reports.
-    private func attachEchoState(_ state: OpaquePointer) {
-        speex_preprocess_ctl(preprocessState, SPEEX_PREPROCESS_SET_ECHO_STATE, UnsafeMutableRawPointer(state))
-    }
+/// Each frame's loudness, in dB, the newest last: the call, the microphone as heard and as cleaned, and once the
+/// echo canceller of the setup in use, and of the setup tried, NaN outside a trial, took out what it predicts from the
+/// call (`SpeexStage.cancel`); at least the last `kept` frames of each.
+struct EchoTraces {
+    let kept: Int
+    private(set) var call: [Float] = []
+    private(set) var heard: [Float] = []
+    private(set) var cleaned: [Float] = []
+    private(set) var echoLeft: [Float] = []
+    private(set) var tried: [Float] = []
+    /// How many frames there have been in all.
+    private(set) var frames = 0
 
-    private static func makeEchoState() -> OpaquePointer {
-        let state: OpaquePointer = speex_echo_state_init(Int32(frameSize), Int32(sampleRate * echoTailSeconds))
-        var rate = Int32(sampleRate)
-        speex_echo_ctl(state, SPEEX_ECHO_SET_SAMPLING_RATE, &rate)
-        return state
-    }
+    var count: Int { call.count }
 
-    private func isSilent(_ microphone: [Float], frameAt frameStart: Int) -> Bool {
-        vDSP.maximumMagnitude(microphone[frameStart..<(frameStart + Self.frameSize)]) == 0
-    }
-
-    /// One frame, clipped and scaled to 16-bit, truncating toward zero.
-    private func pcm16(_ samples: ArraySlice<Float>, into frame: inout [Int16]) {
-        precondition(samples.count == Self.frameSize)
-        var (low, high, fullScale): (Float, Float, Float) = (-1, 1, Float(Int16.max))
-        let count = vDSP_Length(Self.frameSize)
-        samples.withUnsafeBufferPointer { samples in
-            vDSP_vclip(samples.baseAddress!, 1, &low, &high, &scaledFrame, 1, count)
-        }
-        vDSP_vsmul(scaledFrame, 1, &fullScale, &scaledFrame, 1, count)
-        vDSP_vfix16(scaledFrame, 1, &frame, 1, count)
+    mutating func add(call: Float, heard: Float, cleaned: Float, echoLeft: (inUse: Float, tried: Float?)) {
+        self.call.append(call)
+        self.heard.append(heard)
+        self.cleaned.append(cleaned)
+        self.echoLeft.append(echoLeft.inUse)
+        tried.append(echoLeft.tried ?? .nan)
+        frames += 1
+        // Dropped in batches, so each frame does not move the whole history.
+        guard self.call.count > 2 * kept else { return }
+        let extra = self.call.count - kept
+        self.call.removeFirst(extra)
+        self.heard.removeFirst(extra)
+        self.cleaned.removeFirst(extra)
+        self.echoLeft.removeFirst(extra)
+        tried.removeFirst(extra)
     }
 }

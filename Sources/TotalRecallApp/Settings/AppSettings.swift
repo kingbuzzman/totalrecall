@@ -1,6 +1,7 @@
 import AppSupport
 import Foundation
 import Shared
+import TotalRecall
 
 /// The settings, kept in ~/Library/Application Support/TotalRecall/Settings.plist, beside the people the app remembers;
 /// Settings changes them through `@Setting` with the same keys.
@@ -28,6 +29,15 @@ enum AppSettings {
         static let trashesAudioOnceTranscribed = "trashesAudioOnceTranscribed"
         static let hidesTranscriptFromCapture = "hidesTranscriptFromCapture"
         static let hidesMenuBarIconFromCapture = "hidesMenuBarIconFromCapture"
+        static let tunesEchoByHand = "tunesEchoByHand"
+        static let echoLateSeconds = "echoLateSeconds"
+    }
+
+    /// How echo cancelling is tuned: automatically, unless set by hand in Settings › Recording to how late the
+    /// speakers reach the microphone.
+    static var echoMode: EchoTuning.Mode {
+        guard flag(Key.tunesEchoByHand, unset: false) else { return .automatic }
+        return .manual(lateSeconds: file[Key.echoLateSeconds] as? Double ?? 0)
     }
 
     /// Whether the menu bar icon, red dot and all, is kept out of screenshots and screen sharing; on unless turned off.

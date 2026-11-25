@@ -21,7 +21,7 @@ struct EchoCancellerTests {
     /// However late the echo, once found: a speaker on the far side of a long chain, or a microphone that is late.
     @Test(arguments: [60, 900])
     func removesTheSpeakersFromTheMicrophoneHoweverLate(milliseconds: Int) {
-        let length = Int(sampleRate * 30) / EchoCanceller.frameSize * EchoCanceller.frameSize
+        let length = Int(sampleRate * 45) / EchoCanceller.frameSize * EchoCanceller.frameSize
         var noise = Noise(seed: 4)
         let speaker = noise.speech(length, amplitude: 0.3)
         let late = frameCount(milliseconds: milliseconds)

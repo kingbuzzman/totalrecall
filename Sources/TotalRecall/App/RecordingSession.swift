@@ -48,8 +48,14 @@ package final class RecordingSession {
     private var stopWatchingDevices: () -> Void = {}
 
     /// Creates the partial recording and starts the stream, as the destination asks; throws if that fails. Progress
-    /// goes to stderr, with a level meter on a terminal, or, given `messages`, to it, a line at a time.
-    package init(options: Options, destination: Destination, messages: ((String) -> Void)? = nil) throws {
+    /// goes to stderr, with a level meter on a terminal, or, given `messages`, to it, a line at a time. Echo is
+    /// cancelled as `echo` asks, which shows what the canceller does.
+    package init(
+        options: Options,
+        destination: Destination,
+        echo: EchoTuning = EchoTuning(),
+        messages: ((String) -> Void)? = nil
+    ) throws {
         let sinks = try Sinks(for: destination)
         let encoder = sinks.encoder
         let fileAndStream = sinks.fileAndStream
@@ -58,7 +64,7 @@ package final class RecordingSession {
             rawSink: sinks.raw,
             includesMicrophone: options.includesMicrophone,
             isolatesSpeakers: options.isolatesSpeakers,
-            cancelsEcho: options.cancelsEcho
+            echo: options.cancelsEcho ? echo : nil
         )
         let systemCapture = SystemAudioCapture(onSamples: recorder.appendSystem)
         let microphoneCapture =
@@ -118,8 +124,7 @@ package final class RecordingSession {
                 recording = both
             } else {
                 fileAndStream = nil
-                // A destination always has a file, a stream or both.
-                recording = file ?? stream!
+                recording = file ?? stream ?? NoSink()
             }
         }
     }

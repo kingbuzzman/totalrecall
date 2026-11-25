@@ -17,7 +17,7 @@ struct RecorderTests {
             rawSink: rawSink,
             includesMicrophone: microphone,
             isolatesSpeakers: isolation,
-            cancelsEcho: echoCancellation
+            echo: echoCancellation ? EchoTuning() : nil
         )
     }
 

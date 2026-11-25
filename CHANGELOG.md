@@ -7,6 +7,7 @@ Each release's notes on GitHub come from its section here (see `.github/workflow
 ### totalrecall
 
 - Fixed: speakers heard by the microphone more than 0.12 s late (up to 3 s) were left in; the echo is now found and removed.
+- Echo cancelling tunes itself to the room: it tries settings side by side and keeps the one that removes the most echo.
 
 ### transcribe
 
@@ -22,6 +23,7 @@ Each release's notes on GitHub come from its section here (see `.github/workflow
 - Find More Lines in This Voice sorts a speaker's lines by voice, for two people given one name.
 - The names offered include the meeting's guests on the calendar.
 - Transcript lines are selected whole; ⌘C copies them.
+- Settings › Recording › Echo graphs the call and your mic live, before and after echo removal; tune it by hand there.
 
 ## 0.7.0
 

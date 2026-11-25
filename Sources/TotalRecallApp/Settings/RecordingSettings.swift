@@ -57,6 +57,8 @@ struct RecordingSettings: View {
                     .font(.caption)
                     .foregroundStyle(.secondary)
             }
+
+            EchoSettings()
         }
         .formStyle(.grouped)
         .fixedSize(horizontal: false, vertical: true)
