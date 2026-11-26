@@ -45,9 +45,13 @@ final class LiveEncoder: @unchecked Sendable {
         return LiveEncoder(url: url, encoder: encoder)
     }
 
-    init(url: URL, encoder: any Encoder) {
+    /// Longest to wait for the audio still queued when saving, before giving up on the encoder.
+    private let finishTimeout: Double
+
+    init(url: URL, encoder: any Encoder, finishTimeoutSeconds: Double = LiveEncoder.finishTimeoutSeconds) {
         self.url = url
         self.encoder = encoder
+        finishTimeout = finishTimeoutSeconds
     }
 
     /// Queues the audio for encoding; returns at once. A channel shorter than `count` is encoded as silence after its
@@ -75,10 +79,17 @@ final class LiveEncoder: @unchecked Sendable {
         }
     }
 
-    /// Waits for the audio still queued, finishes the file and returns it; or, if encoding failed, deletes it and
-    /// throws why.
+    /// Waits for the audio still queued, finishes the file and returns it; or, if encoding failed, or is stuck for
+    /// longer than `finishTimeout`, deletes it and throws why.
     func finish() throws -> URL {
-        try queue.sync {
+        let drained = DispatchSemaphore(value: 0)
+        queue.async { drained.signal() }
+        if drained.wait(timeout: .now() + finishTimeout) == .timedOut {
+            let seconds = String(format: "%g", finishTimeout)
+            lock.withLock { failure = failure ?? MessageError("encoding did not finish within \(seconds) s") }
+            encoder.abort()
+        }
+        return try queue.sync {
             do {
                 if let failure = lock.withLock({ failure }) { throw failure }
                 try encoder.finish()
@@ -94,6 +105,7 @@ final class LiveEncoder: @unchecked Sendable {
     /// Stops encoding and deletes the file, for a recording that is not being saved.
     func cancel() {
         lock.withLock { failure = failure ?? CancellationError() }
+        encoder.abort()
         queue.sync {
             encoder.cancel()
             try? FileManager.default.removeItem(at: url)
@@ -101,17 +113,21 @@ final class LiveEncoder: @unchecked Sendable {
     }
 }
 
-/// What `LiveEncoder` encodes with. Only used on its queue.
+/// What `LiveEncoder` encodes with. Only used on its queue, but for `abort()`.
 protocol Encoder: AnyObject {
     func write(left: [Float], right: [Float], count: Int) throws
     func finish() throws
     func cancel()
+    /// From any thread, while a write may be stuck: makes it return, failing.
+    func abort()
 }
 
 /// The formats macOS encodes itself, written as they come.
 extension AudioFileSink: Encoder {
     func finish() throws { close() }
     func cancel() { close() }
+    /// Its writes go to a file, which never keeps them waiting.
+    func abort() {}
 }
 
 /// ffmpeg, for the formats macOS cannot encode, such as .mp3: fed 32-bit float samples on its stdin as they come.
@@ -159,5 +175,11 @@ final class FFmpegEncoder: Encoder {
     func cancel() {
         try? input.close()
         if process.isRunning { process.terminate() }
+    }
+
+    /// Killed outright: an ffmpeg that stopped reading may not heed a polite terminate either. The write waiting on
+    /// it then fails with EPIPE.
+    func abort() {
+        if process.isRunning { kill(process.processIdentifier, SIGKILL) }
     }
 }

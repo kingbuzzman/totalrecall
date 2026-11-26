@@ -4,6 +4,18 @@ Each release's notes on GitHub come from its section here (see `.github/workflow
 
 ## Unreleased
 
+### totalrecall
+
+- Fixed: saving could hang for good when ffmpeg stopped reading; it now gives up on the encoding after 30 s and
+  converts the partial recording instead.
+- Fixed: with the raw debug recording on, a failure writing it lost that stretch of the recording too.
+- Fixed: `scripts/record-meetings` skipped a meeting after a crash: the partial recording left behind kept
+  totalrecall from starting, which went unnoticed. It now records into `rec-2`, and tries again when totalrecall fails.
+
+### transcribe
+
+- Fixed: identifying speakers could fold you into someone else who sounded like you, who then became "You".
+
 ### TotalRecall.app
 
 - Fixed: a Mac asleep through a meeting started recording it in one of its brief background wakes, and went on

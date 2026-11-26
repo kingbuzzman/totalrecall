@@ -144,6 +144,21 @@ struct SpeakerDatabaseTests {
         #expect(try database.unify().isEmpty)
     }
 
+    @Test func neverUnifiesYouWithSomeoneElse() throws {
+        let database = try SpeakerDatabase(url: url)
+        let ada = try database.addPerson(print: direction(0), prints: 20)
+        let you = try database.addPerson(print: direction(0, 0.1), prints: 20)
+        let alsoYou = try database.addPerson(print: direction(0, 0.2), prints: 10)
+        _ = try database.rename(ada.person, to: "Ada")
+        try database.markAsYou(you.id)
+        try database.markAsYou(alsoYou.id)
+
+        let unified = try database.unify()
+
+        #expect(unified.map { [$0.merged.id, $0.into.id] } == [[alsoYou.person, you.person]])
+        #expect(try database.person(ada.person)?.isYou == false)
+    }
+
     @Test func marksYouAndKeepsYouThroughAMerge() throws {
         let database = try SpeakerDatabase(url: url)
         let you = try database.addPerson(print: [0], prints: 1)
