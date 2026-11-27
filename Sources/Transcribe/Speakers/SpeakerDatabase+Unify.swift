@@ -15,10 +15,7 @@ extension SpeakerDatabase {
             let prints = voices.mapValues { $0.reduce(0) { $0 + $1.prints } }
             let clipCenters = Self.clipCenters(try clipPrints())
             func distance(_ one: Person, _ other: Person) -> Float {
-                (voices[one.id] ?? []).flatMap { voice in
-                    (voices[other.id] ?? []).map { voiceDistance(voice.print, $0.print) }
-                }
-                .min() ?? .infinity
+                Self.distance(between: voices[one.id] ?? [], and: voices[other.id] ?? []) ?? .infinity
             }
             func clipsSoundAlike(_ one: Person, _ other: Person) -> Bool {
                 guard let theirs = clipCenters[one.id], let others = clipCenters[other.id] else { return true }

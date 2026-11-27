@@ -16,7 +16,8 @@ package struct InputDevice {
 
     /// Input devices whose name contains `query`, ignoring case and curly apostrophes.
     package static func matching(_ query: String) -> [InputDevice] {
-        all().filter { normalizedName($0.name).contains(normalizedName(query)) }
+        let query = normalizedName(query)
+        return all().filter { normalizedName($0.name).contains(query) }
     }
 
     /// The macOS system input, or nil when there is none.

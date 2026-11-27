@@ -86,7 +86,7 @@ final class People {
     /// How alike `person` and `other` sound, in percent: 100 for the same voice, 0 for none in common; the same person
     /// is mostly 70 to 80, different people 25 or less. Nil when either has no voice.
     func similarity(_ person: Int, _ other: Int) -> Int? {
-        distance(person, other).map { Int((max(0, min(1, 1 - $0)) * 100).rounded()) }
+        distance(person, other).map(Self.percent)
     }
 
     /// Whether `person` and `other` sound alike enough to be taken for one person without asking.
@@ -108,7 +108,12 @@ final class People {
 
     /// How alike a clip sounds to `person`, in percent, as `similarity` tells of two people.
     func similarity(ofClip clip: Int, to person: Int) -> Int? {
-        distance(ofClip: clip, to: person).map { Int((max(0, min(1, 1 - $0)) * 100).rounded()) }
+        distance(ofClip: clip, to: person).map(Self.percent)
+    }
+
+    /// A distance between voices as how alike they are, in percent.
+    private nonisolated static func percent(_ distance: Float) -> Int {
+        Int((max(0, min(1, 1 - distance)) * 100).rounded())
     }
 
     /// Gives one of someone's clips to who it is, `person`, or, with nil, to someone new: a clip of someone else,
@@ -169,9 +174,7 @@ final class People {
     /// Plays someone's clips, longest first, one after another; or stops them if they are playing.
     func play(_ person: Int) {
         guard playing != person else { return player.stop() }
-        var clips: [SpeakerDatabase.Clip] = []
-        change(reloading: false) { clips = try $0.clips(of: person) }
-        player.play(clips.map(\.audio), of: person)
+        player.play(clips(of: person).map(\.audio), of: person)
     }
 
     /// Someone's clips, the longest first.

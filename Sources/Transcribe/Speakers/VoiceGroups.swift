@@ -49,7 +49,7 @@ enum VoiceGroups {
     static func fold(_ groups: [Int], of prints: [[Float]], fewest: Int) -> [Int] {
         let sizes = Dictionary(groups.map { ($0, 1) }, uniquingKeysWith: +)
         var large = sizes.filter { $0.value >= fewest }.map(\.key)
-        if large.isEmpty, let largest = sizes.max(by: { ($0.value, $1.key) < ($1.value, $0.key) })?.key {
+        if large.isEmpty, let largest = sizes.top {
             large = [largest]
         }
         let sums = Dictionary(

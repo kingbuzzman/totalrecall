@@ -114,12 +114,7 @@ final class MicrophoneCapture {
             nextSessionID += 1
             return (nextSessionID, active?.usesVoiceProcessing == true && active?.device.id == target.id)
         }
-        let session = try (staysOnVoiceProcessing ? makeVoiceProcessingSession : makeSession)(
-            target,
-            sessionID,
-            { [weak self] in self?.deliver($0, hostTime: $1, from: $2) },
-            { [weak self] in self?.noteDeviceChange() }
-        )
+        let session = try startSession(of: target, id: sessionID, voiceProcessing: staysOnVoiceProcessing)
         lock.withLock {
             if let pending { replaced.append(pending) }
             if let trial, trial.session.device.id != target.id { endTrial() }
@@ -146,12 +141,7 @@ final class MicrophoneCapture {
             return (active.device, nextSessionID)
         }
         guard let (device, sessionID) = started else { return }
-        let session = try makeVoiceProcessingSession(
-            device,
-            sessionID,
-            { [weak self] in self?.deliver($0, hostTime: $1, from: $2) },
-            { [weak self] in self?.noteDeviceChange() }
-        )
+        let session = try startSession(of: device, id: sessionID, voiceProcessing: true)
         lock.withLock {
             // The recording moved on while the session started.
             guard active?.device.id == device.id, active?.usesVoiceProcessing == false, pending == nil else {
@@ -181,12 +171,7 @@ final class MicrophoneCapture {
             return (current.device, nextSessionID)
         }
         guard let (device, sessionID) = started else { return }
-        let session = try (isOn ? makeVoiceProcessingSession : makeSession)(
-            device,
-            sessionID,
-            { [weak self] in self?.deliver($0, hostTime: $1, from: $2) },
-            { [weak self] in self?.noteDeviceChange() }
-        )
+        let session = try startSession(of: device, id: sessionID, voiceProcessing: isOn)
         lock.withLock {
             if let pending { replaced.append(pending) }
             plainLevel = LoudnessWindow()
@@ -234,6 +219,20 @@ final class MicrophoneCapture {
             return sessions
         }
         sessions.forEach { $0.stop() }
+    }
+
+    /// Starts a session of `device`, through voice processing or not, that delivers to this capture.
+    private func startSession(
+        of device: InputDevice,
+        id: Int,
+        voiceProcessing: Bool
+    ) throws -> any MicrophoneCaptureSession {
+        try (voiceProcessing ? makeVoiceProcessingSession : makeSession)(
+            device,
+            id,
+            { [weak self] in self?.deliver($0, hostTime: $1, from: $2) },
+            { [weak self] in self?.noteDeviceChange() }
+        )
     }
 
     private func noteDeviceChange() {

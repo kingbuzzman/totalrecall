@@ -29,6 +29,15 @@ enum WindowFocus {
     }
 }
 
+@MainActor
+extension OpenWindowAction {
+    /// Opens the window `id`, or the one open already, in front of the others.
+    func callAsFunction(inFront id: String) {
+        self(id: id)
+        WindowFocus.bringToFront(id)
+    }
+}
+
 extension View {
     /// Keeps track of the window this view is in as `name`, and brings it to the front when it opens.
     func focusedWhenOpened(as name: String) -> some View {

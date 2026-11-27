@@ -134,11 +134,13 @@ extension AppModel {
         cancelVoiceSearch()
         let remembered = (try? SpeakerDatabase(url: AppSettings.speakers).people()) ?? []
         let yours = Set(["You"] + remembered.filter(\.isYou).compactMap(\.name))
-        transcript = Self.lines(of: text).map { line in
-            let speaker = TranscriptLine(parsing: line).speaker
+        transcript = Self.lines(of: text).map { written in
+            let line = TranscriptLine(parsing: written)
             return TranscriptLine(
-                parsing: line,
-                heardOn: speaker.isEmpty ? nil : yours.contains(speaker) ? .you : .them
+                time: line.time,
+                speaker: line.speaker,
+                text: line.text,
+                heardOn: yours.contains(line.speaker) ? .you : .them
             )
         }
         liveText = ""

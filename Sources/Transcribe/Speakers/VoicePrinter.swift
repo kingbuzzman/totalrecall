@@ -156,6 +156,10 @@ final class VoiceResampler {
     private let format: AVAudioFormat
     private let converter: AVAudioConverter?
     private let converterInput = ConverterInput()
+    /// Reused from one `resample` to the next, as it is called for every chunk of audio; what was converted is copied
+    /// out.
+    private var input: AVAudioPCMBuffer?
+    private var output: AVAudioPCMBuffer?
 
     /// Throws for a sample rate too low to hear a voice in, or one that is not a sample rate at all.
     init(sampleRate: Double) throws {
@@ -177,14 +181,13 @@ final class VoiceResampler {
 
     func resample(_ samples: [Float]) -> [Float] {
         guard let converter, !samples.isEmpty else { return samples }
-        guard let input = AVAudioPCMBuffer(pcmFormat: sourceFormat, frameCapacity: AVAudioFrameCount(samples.count))
-        else { return [] }
-        input.frameLength = input.frameCapacity
+        self.input = .reusing(self.input, format: sourceFormat, frameCapacity: AVAudioFrameCount(samples.count))
+        guard let input else { return [] }
+        input.frameLength = AVAudioFrameCount(samples.count)
         input.floatChannelData![0].update(from: samples, count: samples.count)
         let capacity = AVAudioFrameCount(Double(samples.count) * format.sampleRate / sourceFormat.sampleRate) + 64
-        guard let output = AVAudioPCMBuffer(pcmFormat: format, frameCapacity: capacity),
-            converterInput.convert(input, with: converter, into: output) == nil
-        else { return [] }
+        self.output = .reusing(self.output, format: format, frameCapacity: capacity)
+        guard let output, converterInput.convert(input, with: converter, into: output) == nil else { return [] }
         return output.samples()
     }
 }

@@ -24,7 +24,10 @@ extension SpeakerDatabase {
                 "INSERT INTO clip_prints (clip_id, model, print) VALUES (?, ?, ?)",
                 [.integer(sqlite.lastInsertedID), .text(model), .floats(print)]
             )
-            if let person = try self.voice(voice, inAnyModel: true)?.person { try keepLongestClips(of: person) }
+            let person = try sqlite.query("SELECT person_id FROM voices WHERE id = ?", [.integer(voice)]) {
+                $0.integer(0)
+            }
+            if let person = person.first { try keepLongestClips(of: person) }
         }
     }
 
@@ -74,10 +77,7 @@ extension SpeakerDatabase {
     /// wrong too, forget them, and the next recording hears them again. False if there is no such clip.
     @discardableResult
     package func forgetClip(_ clip: Int) throws -> Bool {
-        try sqlite.transaction {
-            try sqlite.execute("DELETE FROM clips WHERE id = ?", [.integer(clip)])
-            return sqlite.changes > 0
-        }
+        try changes("DELETE FROM clips WHERE id = ?", [.integer(clip)])
     }
 
     /// Moves a clip of someone else to who it is, `person`, or, with nil, to someone new, who sounds like the clip and
@@ -137,11 +137,7 @@ extension SpeakerDatabase {
         ).first {
             return voice
         }
-        try sqlite.execute(
-            "INSERT INTO voices (person_id, created_at) VALUES (?, ?)",
-            [.integer(person), .real(createdAt)]
-        )
-        return sqlite.lastInsertedID
+        return try addVoice(to: person, createdAt: createdAt)
     }
 
     /// How each person's clips sound together, by number: the average of their prints, each weighed by how long it

@@ -121,7 +121,7 @@ struct SpeakerTurns {
         var next = (speakers.joined().compactMap { $0 }.max() ?? 0) + 1
         let byPrints = votes.sorted { ($0.value.values.reduce(0, +), $1.key) > ($1.value.values.reduce(0, +), $0.key) }
         for (name, counts) in byPrints {
-            guard let most = counts.max(by: { ($0.value, $1.key) < ($1.value, $0.key) })?.key else { continue }
+            guard let most = counts.top else { continue }
             guard names[most] != nil else {
                 names[most] = name
                 continue

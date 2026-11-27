@@ -83,11 +83,8 @@ struct MenuContent: View {
             if model.isRecording {
                 Divider()
 
-                Button("Show Transcript") {
-                    openWindow(id: Self.transcriptWindow)
-                    WindowFocus.bringToFront(Self.transcriptWindow)
-                }
-                .keyboardShortcut("t")
+                Button("Show Transcript") { openWindow(inFront: Self.transcriptWindow) }
+                    .keyboardShortcut("t")
             }
 
             Divider()
@@ -104,10 +101,7 @@ struct MenuContent: View {
         // In case AppKit made the icon's window afresh, such as after the menu bar was rebuilt.
         .onAppear {
             MenuBarIconSharing.apply()
-            HiddenPeopleItem.openPeople = {
-                openWindow(id: Self.peopleWindow)
-                WindowFocus.bringToFront(Self.peopleWindow)
-            }
+            HiddenPeopleItem.openPeople = { openWindow(inFront: Self.peopleWindow) }
         }
     }
 

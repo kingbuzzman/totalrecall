@@ -120,10 +120,8 @@ struct CalendarSettings: View {
     private func binding(for calendar: CalendarSource.Calendar) -> Binding<CalendarRules> {
         Binding {
             AppSettings.rules(for: calendar)
-        } set: { newRules in
-            var rules = AppSettings.calendarRules
-            rules[calendar.id] = newRules
-            AppSettings.calendarRules = rules
+        } set: { rules in
+            AppSettings.calendarRules[calendar.id] = rules
         }
     }
 }
@@ -140,12 +138,7 @@ private struct CalendarRow: View {
     var body: some View {
         Toggle(isOn: $rules.isRecorded) {
             HStack(spacing: 8) {
-                Circle()
-                    .fill(calendar.color.map { Color(cgColor: $0) } ?? .secondary)
-                    .frame(width: 10, height: 10)
-                Text(calendar.title)
-                    .lineLimit(1)
-                    .truncationMode(.middle)
+                CalendarTitle(calendar: calendar)
                 Spacer()
                 if calendar.isReadOnly {
                     Label("Read-only", systemImage: "lock.fill")
@@ -178,6 +171,22 @@ private struct CalendarRow: View {
         if !rules.ignoredPhrases.isEmpty { parts.append(counted(rules.ignoredPhrases.count, "phrase")) }
         if rules.skipsFocusAndPrep { parts.append("focus & prep") }
         return parts.isEmpty ? "Ignores nothing" : "Ignores " + parts.joined(separator: " · ")
+    }
+}
+
+/// A calendar's color, as a dot, and its title, as Settings lists calendars.
+struct CalendarTitle: View {
+    let calendar: CalendarSource.Calendar
+
+    var body: some View {
+        HStack(spacing: 8) {
+            Circle()
+                .fill(calendar.color.map { Color(cgColor: $0) } ?? .secondary)
+                .frame(width: 10, height: 10)
+            Text(calendar.title)
+                .lineLimit(1)
+                .truncationMode(.middle)
+        }
     }
 }
 

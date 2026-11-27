@@ -73,10 +73,7 @@ struct TranscriptSettings: View {
                 .foregroundStyle(.secondary)
                 .fixedSize(horizontal: false, vertical: true)
                 LabeledContent("The people it remembers") {
-                    Button("People…") {
-                        openWindow(id: MenuContent.peopleWindow)
-                        WindowFocus.bringToFront(MenuContent.peopleWindow)
-                    }
+                    Button("People…") { openWindow(inFront: MenuContent.peopleWindow) }
                 }
             }
             .alert("Identify speakers?", isPresented: $asksToIdentifySpeakers) {
@@ -113,14 +110,7 @@ private struct CalendarLanguagePicker: View {
             Divider()
             SpeechLanguagePickerItems(options: SpeechLanguage.options(languages, including: language.wrappedValue))
         } label: {
-            HStack(spacing: 8) {
-                Circle()
-                    .fill(calendar.color.map { Color(cgColor: $0) } ?? .secondary)
-                    .frame(width: 10, height: 10)
-                Text(calendar.title)
-                    .lineLimit(1)
-                    .truncationMode(.middle)
-            }
+            CalendarTitle(calendar: calendar)
         }
     }
 
@@ -129,11 +119,9 @@ private struct CalendarLanguagePicker: View {
         Binding {
             AppSettings.rules(for: calendar).language ?? ""
         } set: { language in
-            var rules = AppSettings.calendarRules
-            var calendarRules = AppSettings.rules(for: calendar)
-            calendarRules.language = language.nonEmpty
-            rules[calendar.id] = calendarRules
-            AppSettings.calendarRules = rules
+            var rules = AppSettings.rules(for: calendar)
+            rules.language = language.nonEmpty
+            AppSettings.calendarRules[calendar.id] = rules
         }
     }
 }

@@ -141,7 +141,8 @@ final class AppModel {
     func startMeeting(named name: String, on calendar: CalendarSource.Calendar? = nil, addsEvent: Bool = false) {
         let trimmed = name.trimmingCharacters(in: .whitespacesAndNewlines)
         let title = trimmed.isEmpty ? "Meeting" : trimmed
-        if addsEvent, let target = calendar ?? defaultMeetingCalendar {
+        let filedUnder = calendar ?? defaultMeetingCalendar
+        if addsEvent, let target = filedUnder {
             let scheduled = ScheduledMeeting.startingNow(
                 title,
                 now: Date(),
@@ -162,7 +163,6 @@ final class AppModel {
                 notifier.post(title: "Could not add “\(title)” to \(target.title)", body: error.localizedDescription)
             }
         }
-        let filedUnder = calendar ?? defaultMeetingCalendar
         let directory = RecordingFolder.directory(
             root: AppSettings.recordingsFolder,
             calendar: filedUnder?.title,
@@ -322,20 +322,19 @@ extension AppModel {
     /// Reads today's meetings from the calendar again.
     func readCalendar() {
         lastCalendarRead = Date()
+        // The settings decoded once, rather than for every calendar and event.
+        let saved = AppSettings.calendarRules
+        let rules = { (calendar: CalendarSource.Calendar) in AppSettings.rules(for: calendar, in: saved) }
         let calendars = Dictionary(calendar.calendars.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
         // Each set only if it changed: the menu redraws for any change, and a redraw closes the submenu open in it.
-        let recorded = calendar.calendars.filter { AppSettings.rules(for: $0).isRecorded }
+        let recorded = calendar.calendars.filter { rules($0).isRecorded }
         set(\.meetingCalendars, to: recorded)
-        speech.prepare(recorded.map { AppSettings.rules(for: $0).language })
-        let defaultID = MeetingCalendar.resolve(
-            chosen: AppSettings.defaultMeetingCalendar,
-            recorded: recorded.map(\.id)
-        )
+        speech.prepare(recorded.map { rules($0).language })
+        let chosen = AppSettings.defaultMeetingCalendar
+        let defaultID = MeetingCalendar.resolve(chosen: chosen, recorded: recorded.map(\.id))
         set(\.defaultMeetingCalendar, to: recorded.first { $0.id == defaultID })
-        let events = calendar.todaysEvents { AppSettings.rules(for: $0).isRecorded }
-        let meetings = MeetingSchedule.meetings(from: events) { id in
-            calendars[id].map(AppSettings.rules(for:)) ?? CalendarRules()
-        }
+        let events = calendar.todaysEvents { rules($0).isRecorded }
+        let meetings = MeetingSchedule.meetings(from: events) { calendars[$0].map(rules) ?? CalendarRules() }
         // Compared with the calendar too, which equality leaves out, so that a meeting moved to another is seen.
         if meetings.map(\.calendar) != todaysMeetings.map(\.calendar) || meetings != todaysMeetings {
             todaysMeetings = meetings

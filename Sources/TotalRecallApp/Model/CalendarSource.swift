@@ -65,14 +65,12 @@ final class CalendarSource {
         )
     }
 
-    /// The events of today, the day `now` is in, on the calendars whose identifiers `isRecorded` says yes to; none
-    /// without access.
-    func todaysEvents(now: Date = Date(), on isRecorded: (Calendar) -> Bool) -> [CalendarEvent] {
+    /// Today's events, on the calendars `isRecorded` says yes to; none without access.
+    func todaysEvents(on isRecorded: (Calendar) -> Bool) -> [CalendarEvent] {
         guard hasAccess else { return [] }
-        let day = MeetingSchedule.day(containing: now)
         let included = store.calendars(for: .event).filter { isRecorded(Self.calendar($0)) }
         guard !included.isEmpty else { return [] }
-        return events(on: included, in: day)
+        return events(on: included, in: MeetingSchedule.day(containing: Date()))
     }
 
     /// The events of the calendar `id` in `interval`, such as to try a rule on; none without access.

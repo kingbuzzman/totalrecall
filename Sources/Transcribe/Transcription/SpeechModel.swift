@@ -11,17 +11,9 @@ func speechRecognitionIsAvailable() async -> Bool {
     return !(await SpeechTranscriber.supportedLocales.isEmpty)
 }
 
-/// The recognizer's locale for a `--language` value such as `es` or `es-MX`. A language without a region is
-/// recognized with the Mac's region if the recognizer has it (`es` on a US Mac is es-US), else the language's main
-/// region (es-ES), else any region it has for the language.
-func speechLocale(for identifier: String) async throws -> Locale {
-    try speechLocale(
-        for: identifier,
-        among: await SpeechTranscriber.supportedLocales,
-        currentRegion: Locale.current.region
-    )
-}
-
+/// The recognizer's locale, of those it has, `supported`, for a `--language` value such as `es` or `es-MX`. A language
+/// without a region is recognized with the Mac's region, `currentRegion`, if the recognizer has it (`es` on a US Mac is
+/// es-US), else the language's main region (es-ES), else any region it has for the language.
 func speechLocale(for identifier: String, among supported: [Locale], currentRegion: Locale.Region?) throws -> Locale {
     let wanted = Locale.Language(identifier: identifier)
     let sameLanguage = supported.sorted { $0.identifier < $1.identifier }
@@ -45,7 +37,11 @@ func speechLocale(for identifier: String, among supported: [Locale], currentRegi
 /// downloaded if need be.
 func readySpeechLocale(for language: String) async throws -> Locale {
     guard await speechRecognitionIsAvailable() else { throw MessageError(speechRecognitionUnavailable) }
-    let locale = try await speechLocale(for: language)
+    let locale = try speechLocale(
+        for: language,
+        among: await SpeechTranscriber.supportedLocales,
+        currentRegion: Locale.current.region
+    )
     try await installSpeechModel(for: locale)
     return locale
 }

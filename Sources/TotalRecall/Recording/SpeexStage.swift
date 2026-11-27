@@ -93,8 +93,8 @@ final class SpeexStage {
             speex_echo_state_destroy(warmUpEchoState)
         }
         for index in 0..<Self.warmUpFrames {
-            let frame =
-                frameStarts[index % frameStarts.count]..<(frameStarts[index % frameStarts.count] + Self.frameSize)
+            let start = frameStarts[index % frameStarts.count]
+            let frame = start..<(start + Self.frameSize)
             cancelEcho(microphone[frame], call[frame], using: warmUpEchoState)
             speex_preprocess_run(preprocessState, &cleanedFrame)
         }

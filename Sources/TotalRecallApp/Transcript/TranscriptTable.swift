@@ -15,14 +15,14 @@ import SwiftUI
 /// Rows are selected, several at once, to copy (⌘C) or to change who said them from the menu a right click opens.
 struct TranscriptTable: NSViewRepresentable {
     let lines: [TranscriptLine]
-    var marks: [Int: Mark] = [:]
+    let marks: [Int: Mark]
     /// Set to whether it is scrolled to the bottom, as the user scrolls.
     @Binding var isAtBottom: Bool
     /// Changed to scroll to the latest line, such as from a button.
     let scrollToLatestRequests: Int
-    var menu: (IndexSet) -> [MenuEntry] = { _ in [] }
+    let menu: (IndexSet) -> [MenuEntry]
     /// Told the rows selected whenever they change.
-    var onSelect: (IndexSet) -> Void = { _ in }
+    let onSelect: (IndexSet) -> Void
 
     func makeCoordinator() -> Coordinator {
         Coordinator()
@@ -32,7 +32,9 @@ struct TranscriptTable: NSViewRepresentable {
         let table = CopyingTableView()
         table.style = .plain
         table.allowsMultipleSelection = true
-        table.copiedText = { [weak coordinator = context.coordinator] rows in coordinator?.text(of: rows) ?? "" }
+        table.copyRows = { [weak coordinator = context.coordinator] rows in
+            if let coordinator { TranscriptMenu.copy(rows, of: coordinator.lines) }
+        }
         table.menu = NSMenu()
         table.menu?.delegate = context.coordinator
         table.intercellSpacing = NSSize(width: 12, height: 0)
@@ -294,11 +296,6 @@ extension TranscriptTable {
 }
 
 extension TranscriptTable.Coordinator {
-    /// The rows' lines, as the text file has them, for the clipboard.
-    func text(of rows: IndexSet) -> String {
-        rows.filter { $0 < lines.count }.map { lines[$0].written + "\n" }.joined()
-    }
-
     func tableViewSelectionDidChange(_ notification: Notification) {
         if let table { onSelect(table.selectedRowIndexes) }
     }
@@ -337,14 +334,12 @@ extension TranscriptTable.Coordinator {
 
 }
 
-/// A table whose selected rows Copy puts on the clipboard, as `copiedText` has them.
+/// A table whose selected rows Copy hands to `copyRows`, to put on the clipboard.
 private final class CopyingTableView: NSTableView {
-    var copiedText: (IndexSet) -> String = { _ in "" }
+    var copyRows: (IndexSet) -> Void = { _ in }
 
     @objc func copy(_ sender: Any?) {
-        guard !selectedRowIndexes.isEmpty else { return }
-        NSPasteboard.general.clearContents()
-        NSPasteboard.general.setString(copiedText(selectedRowIndexes), forType: .string)
+        if !selectedRowIndexes.isEmpty { copyRows(selectedRowIndexes) }
     }
 }
 

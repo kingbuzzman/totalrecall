@@ -208,12 +208,9 @@ private func run(
             }
         }
         group.addTask {
-            for chunk in readAhead {
-                levels?.add(chunk)
-                feed(chunk, to: transcribers)
-            }
+            var pending = readAhead[...]
             let chunkFrames = Int(source.sampleRate * chunkSeconds)
-            while let chunk = try source.read(maxFrames: chunkFrames) {
+            while let chunk = try pending.popFirst() ?? source.read(maxFrames: chunkFrames) {
                 levels?.add(chunk)
                 feed(chunk, to: transcribers)
             }

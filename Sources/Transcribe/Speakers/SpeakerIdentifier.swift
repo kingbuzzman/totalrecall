@@ -240,9 +240,9 @@ final class SpeakerIdentifier: @unchecked Sendable {
     }
 }
 
-extension [Int: Double] {
-    /// Whoever talks the longest; of those who talk as long, the first heard.
-    var loudest: Int? { self.max { ($0.value, $1.key) < ($1.value, $0.key) }?.key }
+extension Dictionary where Key == Int, Value: Comparable {
+    /// The key of the largest value, such as whoever talks the longest; of those tied, the lowest, the first heard.
+    var top: Int? { self.max { ($0.value, $1.key) < ($1.value, $0.key) }?.key }
 }
 
 /// When a channel had speech, as its identifier heard it, for the one on another channel to leave that time out.

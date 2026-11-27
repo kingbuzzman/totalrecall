@@ -5,10 +5,10 @@ package import Foundation
 extension TranscriptLine {
     /// When it was said, in seconds from the start of the recording, to the second; nil for a line without a time.
     package var seconds: Double? {
-        guard let match = time.wholeMatch(of: /(\d{2}):(\d{2}):(\d{2})/) else { return nil }
-        return Double(match.1).map { $0 * 3600 }.flatMap { hours in
-            Double(match.2).flatMap { minutes in Double(match.3).map { hours + minutes * 60 + $0 } }
-        }
+        guard let match = time.wholeMatch(of: /(\d{2}):(\d{2}):(\d{2})/),
+            let hours = Double(match.1), let minutes = Double(match.2), let seconds = Double(match.3)
+        else { return nil }
+        return hours * 3600 + minutes * 60 + seconds
     }
 
     /// The line as the text file has it: "[00:01:23] Them 2: Sounds good.", as it was read (`init(parsing:)`).
@@ -102,12 +102,11 @@ extension RecordingFolder {
         in directory: URL,
         timeZone: TimeZone = .current
     ) -> (start: Date, shortName: String)? {
-        let parts = directory.pathComponents.suffix(3)
-        guard parts.count == 3 else { return nil }
-        let (weekPart, dayPart, meetingPart) = (parts[parts.startIndex], parts[parts.startIndex + 1], parts.last!)
-        guard let week = weekPart.wholeMatch(of: /(\d{2})-(\d{4})/),
-            let day = dayPart.wholeMatch(of: /(\d{2})-(\d{2})/),
-            let meeting = meetingPart.wholeMatch(of: /(\d{2})h(\d{2})-(.+)/),
+        let parts = Array(directory.pathComponents.suffix(3))
+        guard parts.count == 3,
+            let week = parts[0].wholeMatch(of: /(\d{2})-(\d{4})/),
+            let day = parts[1].wholeMatch(of: /(\d{2})-(\d{2})/),
+            let meeting = parts[2].wholeMatch(of: /(\d{2})h(\d{2})-(.+)/),
             var year = Int(week.2), let weekNumber = Int(week.1), let month = Int(day.1)
         else { return nil }
         // The week's year is ISO's: the first days of January may be in the last week of the year before, and the

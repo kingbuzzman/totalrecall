@@ -26,12 +26,12 @@ package let usage = """
 
 package struct Options: Equatable {
     package var microphoneQuery: String?
-    package var includesMicrophone = true
-    package var isolatesSpeakers = true
-    package var cancelsEcho = true
-    package var overwrite = false
+    package var includesMicrophone: Bool
+    package var isolatesSpeakers: Bool
+    package var cancelsEcho: Bool
+    package var overwrite: Bool
     /// With an output file, also stream the recording to stdout (`--stream`).
-    package var streams = false
+    package var streams: Bool
 
     package init(
         microphoneQuery: String? = nil,

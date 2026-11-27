@@ -178,8 +178,12 @@ package final class SpeakerDatabase: @unchecked Sendable {
     /// How alike two people sound: the distance between the most alike of their voices; nil when either has no voice
     /// in this model.
     package func distance(between person: Int, and other: Int) throws -> Float? {
-        let (theirs, others) = (try voices(of: person), try voices(of: other))
-        return theirs.flatMap { voice in others.map { voiceDistance(voice.print, $0.print) } }.min()
+        Self.distance(between: try voices(of: person), and: try voices(of: other))
+    }
+
+    /// The distance between the most alike of two people's voices; nil when either has none.
+    static func distance(between theirs: [Voice], and others: [Voice]) -> Float? {
+        theirs.flatMap { voice in others.map { voiceDistance(voice.print, $0.print) } }.min()
     }
 
     // MARK: - Voices
@@ -201,12 +205,7 @@ package final class SpeakerDatabase: @unchecked Sendable {
     func addPerson(print: [Float], prints: Int) throws -> Voice {
         try sqlite.transaction {
             let now = Date()
-            let person = try addPerson(createdAt: now)
-            try sqlite.execute(
-                "INSERT INTO voices (person_id, created_at) VALUES (?, ?)",
-                [.integer(person), .real(now.timeIntervalSince1970)]
-            )
-            let id = sqlite.lastInsertedID
+            let id = try addVoice(to: try addPerson(createdAt: now), createdAt: now.timeIntervalSince1970)
             try sqlite.execute(
                 "INSERT INTO voice_prints (voice_id, model, print, prints) VALUES (?, ?, ?, ?)",
                 [.integer(id), .text(model), .floats(print), .integer(prints)]
@@ -285,7 +284,16 @@ extension SpeakerDatabase {
         return sqlite.lastInsertedID
     }
 
-    /// Voices joined with their person and their print in this model; or, `inAnyModel`, every voice, printed or not.
+    /// Adds a voice of `person`'s, without a print yet.
+    func addVoice(to person: Int, createdAt: Double) throws -> Int {
+        try sqlite.execute(
+            "INSERT INTO voices (person_id, created_at) VALUES (?, ?)",
+            [.integer(person), .real(createdAt)]
+        )
+        return sqlite.lastInsertedID
+    }
+
+    /// Voices joined with their person and their print in this model.
     private func voices(where condition: String, _ values: [SQLiteDatabase.Value] = []) throws -> [Voice] {
         try sqlite.query(
             """
@@ -309,29 +317,6 @@ extension SpeakerDatabase {
         }
     }
 
-    /// A voice, `inAnyModel`: whether or not it has a print in this model, which is then empty.
-    func voice(_ id: Int, inAnyModel: Bool) throws -> Voice? {
-        guard inAnyModel else { return try voice(id) }
-        return try sqlite.query(
-            """
-            SELECT voices.id, voices.person_id, people.name, people.is_you, voices.created_at
-            FROM voices JOIN people ON people.id = voices.person_id WHERE voices.id = ?
-            """,
-            [.integer(id)]
-        ) { row in
-            Voice(
-                id: row.integer(0),
-                person: row.integer(1),
-                name: row.text(2),
-                isYou: row.bool(3),
-                print: [],
-                prints: 0,
-                createdAt: row.date(4)
-            )
-        }
-        .first
-    }
-
     func keepLongestClips(of person: Int) throws {
         try sqlite.execute(
             """
@@ -345,7 +330,7 @@ extension SpeakerDatabase {
     }
 
     /// Runs a change, and tells whether it changed any row.
-    private func changes(_ sql: String, _ values: [SQLiteDatabase.Value]) throws -> Bool {
+    func changes(_ sql: String, _ values: [SQLiteDatabase.Value]) throws -> Bool {
         try sqlite.transaction {
             try sqlite.execute(sql, values)
             return sqlite.changes > 0

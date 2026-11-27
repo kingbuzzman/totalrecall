@@ -74,15 +74,15 @@ private func listLanguages() async {
 /// `transcribe speakers`: the people remembered, how long each was heard, the voices of those heard more than one way,
 /// and those who sound alike.
 private func listSpeakers() {
-    let (people, voices, clips) = changingSpeakers { (try $0.people(), try $0.voices(), try $0.clipCounts()) }
+    let (people, voices, clips, clipPrints) = changingSpeakers {
+        (try $0.people(), try $0.voices(), try $0.clipCounts(), try $0.clipPrints())
+    }
     if people.isEmpty { print("nobody yet: transcribe --identify-speakers remembers the people it hears") }
     let voicesOf = Dictionary(grouping: voices, by: \.person)
-    let clipPrints = changingSpeakers { try $0.clipPrints() }
     let odd = SpeakerDatabase.oddClips(clipPrints)
     let oddOf = Dictionary(grouping: clipPrints.filter { odd[$0.id] != nil }, by: \.person)
     func distance(_ one: Int, _ other: Int) -> Float {
-        (voicesOf[one] ?? []).flatMap { voice in (voicesOf[other] ?? []).map { voiceDistance(voice.print, $0.print) } }
-            .min() ?? .infinity
+        SpeakerDatabase.distance(between: voicesOf[one] ?? [], and: voicesOf[other] ?? []) ?? .infinity
     }
     for person in people {
         let theirs = voicesOf[person.id] ?? []

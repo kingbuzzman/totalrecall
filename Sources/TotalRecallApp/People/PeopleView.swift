@@ -115,13 +115,9 @@ struct PeopleView: View {
     /// Why nothing plays while recording.
     static let recordingHelp = "Can't play while recording: the recording would pick it up. Stop recording to listen."
 
-    /// Everyone else, for Merge Into: those who sound like `entry`, the most alike first, then the rest, in order.
-    private func others(than entry: People.Entry) -> (alike: [People.Entry], rest: [People.Entry]) {
-        let others = people.entries.filter { $0.id != entry.id }
-            .map { ($0, people.distance(entry.id, $0.id) ?? .infinity) }
-        let alike = others.filter { $0.1 < SpeakerDatabase.soundAlike }.sorted { $0.1 < $1.1 }.map(\.0)
-        let rest = others.filter { $0.1 >= SpeakerDatabase.soundAlike }.map(\.0).sorted { $0.id < $1.id }
-        return (alike, rest)
+    /// Everyone else, for Merge Into, by how alike they sound to `entry`.
+    private func others(than entry: People.Entry) -> Likeness {
+        Likeness(people.entries.filter { $0.id != entry.id }) { people.distance(entry.id, $0.id) }
     }
 
     /// Merges at once two who sound alike; asks first for two who don't.
@@ -134,10 +130,48 @@ struct PeopleView: View {
     }
 }
 
+/// Others to pick from, as Merge Into and a clip's Move To list them: those who sound alike, the most alike first, then
+/// the rest, in order.
+private struct Likeness {
+    let alike: [People.Entry]
+    let rest: [People.Entry]
+
+    /// `entries`, by how far each sounds from what is being compared, as `distance` tells; nil for no telling.
+    init(_ entries: [People.Entry], distance: (People.Entry) -> Float?) {
+        let measured = entries.map { ($0, distance($0) ?? .infinity) }
+        alike = measured.filter { $0.1 < SpeakerDatabase.soundAlike }.sorted { $0.1 < $1.1 }.map(\.0)
+        rest = measured.filter { $0.1 >= SpeakerDatabase.soundAlike }.map(\.0).sorted { $0.id < $1.id }
+    }
+
+    var all: [People.Entry] { alike + rest }
+}
+
+/// A menu's buttons for `others`, under "Sounds alike" and "Others", each as "Them 3 · 82%": who, and how alike.
+private struct LikenessMenuItems: View {
+    let others: Likeness
+    let similarity: (People.Entry) -> Int?
+    let choose: (People.Entry) -> Void
+
+    var body: some View {
+        if !others.alike.isEmpty {
+            Section("Sounds alike") {
+                ForEach(others.alike) { button($0) }
+            }
+        }
+        Section(others.alike.isEmpty ? "" : "Others") {
+            ForEach(others.rest) { button($0) }
+        }
+    }
+
+    private func button(_ other: People.Entry) -> some View {
+        Button(similarity(other).map { "\(other.name) · \($0)%" } ?? other.name) { choose(other) }
+    }
+}
+
 /// One person: their name, to change; how long they were heard, their clips and voices; and what can be done with them.
 private struct PersonRow: View {
     let entry: People.Entry
-    let others: (alike: [People.Entry], rest: [People.Entry])
+    let others: Likeness
     let people: People
     /// Nothing is played while recording, which would pick it up.
     let isRecording: Bool
@@ -165,17 +199,14 @@ private struct PersonRow: View {
                 }
                 .help(playHelp)
                 Menu("Merge Into") {
-                    if !others.alike.isEmpty {
-                        Section("Sounds alike") {
-                            ForEach(others.alike) { other in Button(mergeLabel(other)) { merge(other) } }
-                        }
-                    }
-                    Section(others.alike.isEmpty ? "" : "Others") {
-                        ForEach(others.rest) { other in Button(mergeLabel(other)) { merge(other) } }
-                    }
+                    LikenessMenuItems(
+                        others: others,
+                        similarity: { people.similarity(entry.id, $0.id) },
+                        choose: merge
+                    )
                 }
                 .fixedSize()
-                .disabled(others.alike.isEmpty && others.rest.isEmpty)
+                .disabled(others.all.isEmpty)
                 Button("Forget", role: .destructive, action: forget)
             }
             Text(summary)
@@ -223,19 +254,9 @@ private struct PersonRow: View {
         }
     }
 
-    /// Everyone else, for a clip's Move To: those the clip sounds like, the most alike first, then the rest, in order.
-    private func targets(for clip: SpeakerDatabase.Clip) -> (alike: [People.Entry], rest: [People.Entry]) {
-        let everyone = (others.alike + others.rest).map {
-            ($0, people.distance(ofClip: clip.id, to: $0.id) ?? .infinity)
-        }
-        let alike = everyone.filter { $0.1 < SpeakerDatabase.soundAlike }.sorted { $0.1 < $1.1 }.map(\.0)
-        let rest = everyone.filter { $0.1 >= SpeakerDatabase.soundAlike }.map(\.0).sorted { $0.id < $1.id }
-        return (alike, rest)
-    }
-
-    /// "Them 3 · 82%": someone to merge into, and how alike they sound.
-    private func mergeLabel(_ other: People.Entry) -> String {
-        people.similarity(entry.id, other.id).map { "\(other.name) · \($0)%" } ?? other.name
+    /// Everyone else, for a clip's Move To, by how alike the clip sounds to them.
+    private func targets(for clip: SpeakerDatabase.Clip) -> Likeness {
+        Likeness(others.all) { people.distance(ofClip: clip.id, to: $0.id) }
     }
 
     private var playHelp: String {
@@ -267,7 +288,7 @@ private struct ClipRow: View {
     let isPlaying: Bool
     let isRecording: Bool
     /// Who else it can go to: those it sounds like, and the rest; and how alike, in percent.
-    let targets: (alike: [People.Entry], rest: [People.Entry])
+    let targets: Likeness
     let similarity: (People.Entry) -> Int?
     let play: () -> Void
     /// Gives it to someone, or, with nil, to someone new.
@@ -293,14 +314,7 @@ private struct ClipRow: View {
             Menu {
                 Button("New Person") { move(nil) }
                 Divider()
-                if !targets.alike.isEmpty {
-                    Section("Sounds alike") {
-                        ForEach(targets.alike) { other in Button(label(other)) { move(other.id) } }
-                    }
-                }
-                Section(targets.alike.isEmpty ? "" : "Others") {
-                    ForEach(targets.rest) { other in Button(label(other)) { move(other.id) } }
-                }
+                LikenessMenuItems(others: targets, similarity: similarity) { move($0.id) }
             } label: {
                 Image(systemName: "person.crop.circle.badge.plus")
             }
@@ -316,11 +330,6 @@ private struct ClipRow: View {
                 .controlSize(.small)
                 .help("Takes this clip out, such as one of someone else")
         }
-    }
-
-    /// "Them 3 · 82%": someone to give it to, and how alike it sounds to them.
-    private func label(_ other: People.Entry) -> String {
-        similarity(other).map { "\(other.name) · \($0)%" } ?? other.name
     }
 
     /// "12 s · Nov 16, 8:07 AM".

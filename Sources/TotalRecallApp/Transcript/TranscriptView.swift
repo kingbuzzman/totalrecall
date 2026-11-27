@@ -66,7 +66,7 @@ struct TranscriptView: View {
                 Divider()
                 VStack(spacing: 0) {
                     ForEach(Array(liveLines.enumerated()), id: \.offset) { _, line in
-                        TranscriptRow(line: line, isLive: true)
+                        TranscriptRow(line: line)
                     }
                 }
             }
@@ -131,11 +131,8 @@ struct TranscriptView: View {
                     ? "Hidden from screenshots and screen sharing; click to show it"
                     : "Shown in screenshots and screen sharing; click to hide it"
             )
-            Button("People") {
-                openWindow(id: MenuContent.peopleWindow)
-                WindowFocus.bringToFront(MenuContent.peopleWindow)
-            }
-            .help("The people Identify Speakers remembers: name, hear or merge them")
+            Button("People") { openWindow(inFront: MenuContent.peopleWindow) }
+                .help("The people Identify Speakers remembers: name, hear or merge them")
             Button("Open…", action: openTranscript)
                 .disabled(model.isRecording || model.finishingTranscripts > 0)
                 .help(
@@ -304,7 +301,6 @@ private struct RecordingIndicator: View {
 /// A line of the words still being recognized, in the strip below the table, laid out like its rows.
 private struct TranscriptRow: View {
     let line: TranscriptLine
-    var isLive = false
 
     var body: some View {
         HStack(alignment: .firstTextBaseline, spacing: 12) {
@@ -318,18 +314,16 @@ private struct TranscriptRow: View {
                 .lineLimit(1)
                 .frame(width: TranscriptTable.Column.speakerWidth, alignment: .leading)
             Text(line.text)
-                .italic(isLive)
-                .foregroundStyle(isLive ? .secondary : .primary)
-                // The words still being recognized keep to a few lines, showing the latest.
-                .lineLimit(isLive ? 3 : nil)
+                .italic()
+                .foregroundStyle(.secondary)
+                // Kept to a few lines, showing the latest words.
+                .lineLimit(3)
                 .truncationMode(.head)
                 .frame(maxWidth: .infinity, alignment: .leading)
                 .fixedSize(horizontal: false, vertical: true)
         }
         .padding(.vertical, 5)
         .padding(.horizontal, 12)
-        .background(
-            Color(nsColor: SpeakerPalette.color(line.side, 0)).opacity(line.side == .unknown ? 0 : isLive ? 0.05 : 0.12)
-        )
+        .background(Color(nsColor: SpeakerPalette.color(line.side, 0)).opacity(line.side == .unknown ? 0 : 0.05))
     }
 }

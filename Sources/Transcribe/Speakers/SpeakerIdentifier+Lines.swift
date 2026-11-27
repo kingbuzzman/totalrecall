@@ -20,9 +20,9 @@ extension SpeakerIdentifier {
         return lock.withLock {
             if !turns.isConcluded { lines.append((line.start, end)) }
             var speakers = words.map { word in
-                turns.talkTime(from: word.start - Self.wordMargin, to: word.end + Self.wordMargin).loudest
+                turns.talkTime(from: word.start - Self.wordMargin, to: word.end + Self.wordMargin).top
             }
-            let nearby = turns.talkTime(from: line.start - Self.nearby, to: end + Self.nearby).loudest
+            let nearby = turns.talkTime(from: line.start - Self.nearby, to: end + Self.nearby).top
             for index in speakers.indices where speakers[index] == nil {
                 speakers[index] =
                     speakers[..<index].compactMap { $0 }.last ?? speakers[index...].compactMap { $0 }.first ?? nearby
@@ -58,15 +58,7 @@ extension SpeakerIdentifier {
         }
         while turns.count > 1, let short = turns.indices.first(where: { isShort(turns[$0]) }) {
             let into = short == 0 ? 1 : short - 1
-            let merged =
-                min(
-                    turns[short].words.lowerBound,
-                    turns[into].words.lowerBound
-                )..<max(
-                    turns[short].words.upperBound,
-                    turns[into].words.upperBound
-                )
-            turns[into].words = merged
+            turns[into].words = turns[min(short, into)].words.lowerBound..<turns[max(short, into)].words.upperBound
             turns.remove(at: short)
             // Turns of the same speaker that now meet are one.
             if into > 0, turns.indices.contains(into), turns[into - 1].speaker == turns[into].speaker {

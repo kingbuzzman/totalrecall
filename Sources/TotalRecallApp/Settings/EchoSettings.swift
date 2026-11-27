@@ -69,14 +69,14 @@ struct EchoSettings: View {
             )
             .disabled(!tunesByHand)
         } label: {
-            Text("Speakers reach the mic \(late, format: .number.precision(.fractionLength(2))) s late")
+            Text("Speakers reach the mic \(seconds(late)) s late")
                 .monospacedDigit()
         }
     }
 
     private func legend(_ readings: EchoTuning.Readings?) -> some View {
         let late = shownLate(readings)
-        let call = late > 0 ? "Call, drawn \(late.formatted(.number.precision(.fractionLength(2)))) s later" : "Call"
+        let call = late > 0 ? "Call, drawn \(seconds(late)) s later" : "Call"
         return HStack(spacing: 14) {
             key(call, EchoGraph.callColor)
             key("Your mic", EchoGraph.heardColor)
@@ -115,14 +115,18 @@ struct EchoSettings: View {
             return "No echo heard: your microphone doesn't pick up the call."
         }
         let number = FloatingPointFormatStyle<Double>.number.precision(.fractionLength(0))
-        var text = "Echo heard \(late.formatted(.number.precision(.fractionLength(2)))) s late: "
+        var text = "Echo heard \(seconds(late)) s late: "
         text += "\(Double(max(score.removed, 0)).formatted(number)) dB of it removed"
         text += score.isLeft ? ", \(Double(score.left).formatted(number)) dB left." : "."
         if let trying = readings.trying {
-            text +=
-                " Trying the call held back \(trying.heldBackSeconds.formatted(.number.precision(.fractionLength(2)))) s"
-            text += ", reaching \(trying.reachSeconds.formatted(.number.precision(.fractionLength(2)))) s."
+            text += " Trying the call held back \(seconds(trying.heldBackSeconds)) s"
+            text += ", reaching \(seconds(trying.reachSeconds)) s."
         }
         return text
+    }
+
+    /// Seconds, to the hundredth: "0.25".
+    private func seconds(_ value: Double) -> String {
+        value.formatted(.number.precision(.fractionLength(2)))
     }
 }

@@ -67,12 +67,12 @@ final class TranscriptPrinter: @unchecked Sendable {
                 if !followsIt { volatileText[key] = nil }
                 if hasWords {
                     written.append(update)
-                    let line = Self.line(update) + "\n"
-                    save?(line)
-                    showLine?(Self.line(update), update.speaker == .you)
+                    let line = Self.line(update)
+                    save?(line + "\n")
+                    showLine?(line, update.speaker == .you)
                     if printsLines {
                         clearLiveLine()
-                        write(line)
+                        write(line + "\n")
                     }
                 }
             } else {

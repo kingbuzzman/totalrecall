@@ -34,7 +34,7 @@ extension SpeakerIdentifier {
         guard isYours else { return nil }
         if let known = recognized.first(where: { $0.value.isYou })?.key { return known }
         guard !heardBefore.contains(where: \.isYou) else { return nil }
-        return turns.printCounts.max { ($0.value, $1.key) < ($1.value, $0.key) }?.key
+        return turns.printCounts.top
     }
 
     /// Who of those heard before each speaker is, as they sound so far: whoever they are nearest, within `sameVoice`,

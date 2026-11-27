@@ -57,8 +57,6 @@ package final class RecordingSession {
         messages: ((String) -> Void)? = nil
     ) throws {
         let sinks = try Sinks(for: destination)
-        let encoder = sinks.encoder
-        let fileAndStream = sinks.fileAndStream
         let recorder = Recorder(
             writingTo: sinks.recording,
             rawSink: sinks.raw,
@@ -78,7 +76,7 @@ package final class RecordingSession {
             ?? StatusLine(recorder: recorder, isStreaming: destination.streams)
         let writerQueue = DispatchQueue(label: "totalrecall.writer")
         self.destination = destination
-        self.encoder = encoder
+        encoder = sinks.encoder
         isCommandLine = messages == nil
         say = messages.map { write in { write($0 + "\n") } } ?? { fputs($0 + "\n", stderr) }
         self.recorder = recorder
@@ -93,7 +91,7 @@ package final class RecordingSession {
             announce: status.announce
         )
         writerTimer = DispatchSource.makeTimerSource(queue: writerQueue)
-        if let fileAndStream, let file = destination.file {
+        if let fileAndStream = sinks.fileAndStream, let file = destination.file {
             fileAndStream.onStreamClosed = { [status] in
                 status.announce("the program reading the stream exited; still recording to \(file.url.path)")
             }
@@ -194,9 +192,6 @@ package final class RecordingSession {
         usesVoiceProcessing = isOn
         onVoiceProcessingChange?(isOn)
     }
-
-    /// Length of the recording so far, in seconds; 0 until it has started.
-    package var secondsRecorded: Double { recorder.secondsRecorded }
 
     /// Stops and saves: `stop()`, then `save()`.
     package func stopAndSave() throws {

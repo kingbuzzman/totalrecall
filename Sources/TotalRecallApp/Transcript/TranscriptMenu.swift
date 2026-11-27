@@ -34,7 +34,7 @@ struct TranscriptMenu {
         } else {
             entries = changing(rows, of: label, on: side, oneSpeaker: oneSpeaker)
         }
-        return entries + [.separator, copying(rows, of: lines)]
+        return entries + [.separator, .item("Copy") { Self.copy(rows, of: lines) }]
     }
 
     /// Changing who said the lines, or every line of their speaker, or finding more of the lines in their voice.
@@ -63,14 +63,13 @@ struct TranscriptMenu {
         ]
     }
 
-    private func copying(_ rows: IndexSet, of lines: [TranscriptLine]) -> TranscriptTable.MenuEntry {
-        .item("Copy") {
-            NSPasteboard.general.clearContents()
-            NSPasteboard.general.setString(
-                rows.filter { $0 < lines.count }.map { lines[$0].written + "\n" }.joined(),
-                forType: .string
-            )
-        }
+    /// Puts the lines at `rows` on the clipboard, as the text file has them: Copy in this menu, or ⌘C in the table.
+    static func copy(_ rows: IndexSet, of lines: [TranscriptLine]) {
+        NSPasteboard.general.clearContents()
+        NSPasteboard.general.setString(
+            rows.filter { $0 < lines.count }.map { lines[$0].written + "\n" }.joined(),
+            forType: .string
+        )
     }
 }
 

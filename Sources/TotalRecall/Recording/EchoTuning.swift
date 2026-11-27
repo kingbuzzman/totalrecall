@@ -1,3 +1,5 @@
+import os
+
 /// How echo cancelling is tuned, as asked, and what it is doing, to watch it: shared by the app with each recording, and
 /// with the live check Settings runs, while their echo canceller runs. Used from any thread.
 package final class EchoTuning: Sendable {
@@ -47,10 +49,10 @@ package final class EchoTuning: Sendable {
         var readings: Readings?
     }
 
-    private let state: UnfairLockedState<State>
+    private let state: OSAllocatedUnfairLock<State>
 
     package init(mode: Mode = .automatic) {
-        state = UnfairLockedState(State(mode: mode))
+        state = OSAllocatedUnfairLock(initialState: State(mode: mode))
     }
 
     package var mode: Mode {
@@ -113,18 +115,4 @@ package struct EchoScore: Equatable, Sendable {
     package var isHeard: Bool { heard >= EchoMeasure.noticeable }
     /// Whether what is left is still noticeable.
     package var isLeft: Bool { left >= EchoMeasure.noticeable }
-}
-
-/// A value behind an `os_unfair_lock`, sendable however its value is.
-private final class UnfairLockedState<Value>: @unchecked Sendable {
-    private let lock = UnfairLock()
-    private var value: Value
-
-    init(_ value: Value) {
-        self.value = value
-    }
-
-    func withLock<Result>(_ body: (inout Value) -> Result) -> Result {
-        lock.withLock { body(&value) }
-    }
 }

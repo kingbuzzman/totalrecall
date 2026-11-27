@@ -84,10 +84,7 @@ private struct PeopleMenuItem: View {
     @Environment(\.openWindow) private var openWindow
 
     var body: some View {
-        Button("People…") {
-            openWindow(id: MenuContent.peopleWindow)
-            WindowFocus.bringToFront(MenuContent.peopleWindow)
-        }
-        .keyboardShortcut("p")
+        Button("People…") { openWindow(inFront: MenuContent.peopleWindow) }
+            .keyboardShortcut("p")
     }
 }

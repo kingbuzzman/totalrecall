@@ -78,17 +78,17 @@ final class EchoFilter: @unchecked Sendable {
     /// What the system audio's recognizer has heard, the moment it does, before its lines wait to say who spoke them.
     func theirs(_ update: TranscriptUpdate) {
         lock.withLock {
-            let hasWords = !Self.words(update.text).isEmpty
+            let words = Self.words(update.text)
             if update.isFinal {
                 let end = update.end ?? update.start
-                theirLines.append((update.start, end, Self.words(update.text)))
+                theirLines.append((update.start, end, words))
                 theirLines.removeAll { $0.end < end - 60 }
                 theirWordsStart = nil
                 theirLiveWords = []
                 heardThrough = max(heardThrough, end)
             } else {
-                theirWordsStart = hasWords ? update.start : nil
-                theirLiveWords = Self.words(update.text)
+                theirWordsStart = words.isEmpty ? nil : update.start
+                theirLiveWords = words
             }
             takeBackWhatNowLooksLikeAnEcho()
             passSettledLines()
