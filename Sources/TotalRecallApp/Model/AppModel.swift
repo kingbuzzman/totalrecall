@@ -356,7 +356,7 @@ extension AppModel {
     }
 
     /// Every second: warns of the meetings about to start, and starts recording the next one once it has started, if
-    /// nothing is being recorded and that is on. Reads the calendar again every minute.
+    /// nothing is being recorded, that is on and a display is awake. Reads the calendar again every minute.
     private func tick() {
         now = Date()
         if now.timeIntervalSince(lastCalendarRead) >= 60 { return readCalendar() }
@@ -382,7 +382,7 @@ extension AppModel {
         let excludedFromStart = recordedMeetings.union(skippedMeetings)
         if AppSettings.recordsAutomatically, !isRecording,
             let next = MeetingSchedule.next(in: todaysMeetings, excluding: excludedFromStart, now: now),
-            next.start <= now
+            next.start <= now, aDisplayIsAwake()
         {
             log.info("“\(next.title, privacy: .public)” started: recording it")
             record(next)
