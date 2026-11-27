@@ -147,14 +147,16 @@ final class Recorder {
             return (taken.microphone, taken.system, taken.frameCount, pendingRaw, pendingWarmUp)
         }
         if let warmUp { echoCanceller?.warmUp(microphone: warmUp.microphone, speaker: warmUp.speaker) }
+        // The recording first: the audio is taken off the tracks already, so a failing raw sink must not lose it.
+        if frameCount > 0 {
+            let (left, right) = channels(microphone: microphoneSamples, system: systemSamples)
+            try sink.write(left: left, right: right, count: frameCount)
+        }
         if let rawSink {
             for (microphone, system) in raw {
                 try rawSink.write(left: microphone, right: system, count: system.count)
             }
         }
-        guard frameCount > 0 else { return }
-        let (left, right) = channels(microphone: microphoneSamples, system: systemSamples)
-        try sink.write(left: left, right: right, count: frameCount)
     }
 
     /// Writes the remaining audio up to `stopRecording()` and closes the sinks, even when that last write fails.

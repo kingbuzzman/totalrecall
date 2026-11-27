@@ -7,12 +7,16 @@ Each release's notes on GitHub come from its section here (see `.github/workflow
 ### totalrecall
 
 - Fixed: speakers heard by the microphone more than 0.12 s late (up to 3 s) were left in; the echo is now found and removed.
+- Fixed: saving could hang when ffmpeg stopped reading; after 30 s it now converts the partial recording instead.
+- Fixed: with the raw debug recording on, a failure writing it lost that stretch of the recording too.
+- Fixed: `scripts/record-meetings` skipped a meeting after a crash; it now records into `rec-2`, and retries if totalrecall fails.
 - Echo cancelling tunes itself to the room: it tries settings side by side and keeps the one that removes the most echo.
 - Recordings say which version made them ("encoding application"), in .m4a, .caf and the formats ffmpeg writes.
 
 ### transcribe
 
 - Fixed: someone taken for a known person once kept being taken for them; their clips must now agree too.
+- Fixed: identifying speakers could fold you into someone who sounded like you, who then became "You".
 - `speakers move-clip` gives a clip to who it is, or to someone new.
 
 ### TotalRecall.app

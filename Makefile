@@ -158,12 +158,16 @@ $(RELEASE_APP): $(APP)
 # Tests that need the BlackHole test devices are skipped without them, except on CI.
 # MallocScribble overwrites memory the moment it is freed, so whatever is still read after, such as weights Core ML
 # reads when it plans a model again, comes out wrong in the tests rather than now and then in a long recording.
-test: $(TOOLS) $(SPEEXDSP)/lib/libspeexdsp.a
+test: $(TOOLS) $(SPEEXDSP)/lib/libspeexdsp.a $(if $(TESTS),,test-scripts)
 	$(STRICT) swift build $(SWIFTPM) --build-tests
 	MallocScribble=1 $(UNBUFFERED) swift test $(SWIFTPM) --skip-build $(if $(TESTS),--filter '$(TESTS)') </dev/null
 
+# The tests of scripts/, such as record-meetings, with stand-ins for the tools it runs.
+test-scripts:
+	python3 -m unittest discover --start-directory Tests/Scripts
+
 # The tests again, on the build instrumented for coverage; fails below COVERAGE_MIN. Takes TESTS like make test.
-coverage: coverage-build
+coverage: coverage-build $(if $(TESTS),,test-scripts)
 	COVERAGE_MIN=$(COVERAGE_MIN) COVERAGE_REPORT=$(COVERAGE_REPORT) scripts/coverage.sh "$$($(MAKE) -s coverage-bin)" \
 		$(UNBUFFERED) swift test --skip-build $(COVERAGE_FLAGS) $(if $(TESTS),--filter '$(TESTS)') </dev/null
 
@@ -203,4 +207,4 @@ install-app: $(APP)
 clean:
 	rm -rf $(BUILD)
 
-.PHONY: all build build-app totalrecall transcribe release test coverage coverage-build coverage-bin format lint install install-app clean
+.PHONY: all build build-app totalrecall transcribe release test test-scripts coverage coverage-build coverage-bin format lint install install-app clean

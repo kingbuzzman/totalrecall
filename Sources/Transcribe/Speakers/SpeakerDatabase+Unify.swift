@@ -4,9 +4,9 @@ extension SpeakerDatabase {
     /// Folds together those who are surely one person taken for two, as someone is told apart from their first few
     /// prints, and an earlier call may have heard them differently: someone with no name into whoever sounds the most
     /// like them, if within `samePerson` and both have been heard for at least `samePersonPrints`; and two given the
-    /// same name, if they sound alike at all. Two with different names are never folded together, nor two whose clips
-    /// don't sound alike, as a voice drifts toward whoever a call takes for them. Returns who was folded into whom, in
-    /// turn.
+    /// same name, if they sound alike at all. Two with different names are never folded together, nor you and someone
+    /// else, nor two whose clips don't sound alike, as a voice drifts toward whoever a call takes for them. Returns who
+    /// was folded into whom, in turn.
     func unify() throws -> [(merged: Person, into: Person)] {
         var unified: [(merged: Person, into: Person)] = []
         while true {
@@ -26,7 +26,9 @@ extension SpeakerDatabase {
             }
             let pairs = people.flatMap { merged in
                 people.compactMap { kept -> (Person, Person, Float)? in
-                    guard merged.id != kept.id, clipsSoundAlike(merged, kept) else { return nil }
+                    guard merged.id != kept.id, merged.isYou == kept.isYou, clipsSoundAlike(merged, kept) else {
+                        return nil
+                    }
                     let (distance, mergedPrints, keptPrints) = (
                         distance(merged, kept), prints[merged.id] ?? 0, prints[kept.id] ?? 0
                     )

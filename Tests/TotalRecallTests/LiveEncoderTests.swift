@@ -85,6 +85,26 @@ struct LiveEncoderTests {
         }
     }
 
+    @Test(.timeLimit(.minutes(1)))
+    func givesUpOnAnEncoderStuckInAWrite() throws {
+        try withTemporaryDirectory { directory in
+            let stuck = FakeEncoder()
+            stuck.writing.wait()  // the write waits until the encoder is aborted
+            stuck.onAbort = { stuck.writing.signal() }
+            let url = directory.appending(path: "out.encoding.m4a")
+            let encoder = LiveEncoder(url: url, encoder: stuck, finishTimeoutSeconds: 0.2)
+
+            encoder.append(left: [0.1], right: [0.1], count: 1)
+
+            #expect {
+                try encoder.finish()
+            } throws: { error in
+                error.localizedDescription == "encoding did not finish within 0.2 s"
+            }
+            #expect(!FileManager.default.fileExists(atPath: url.path))
+        }
+    }
+
     @Test func cancellingStopsTheEncoderAndDeletesItsFile() throws {
         try withTemporaryDirectory { directory in
             let output = OutputFile(path: directory.appending(path: "out.m4a").path)
@@ -128,6 +148,7 @@ private final class FakeEncoder: Encoder, @unchecked Sendable {
     struct Failure: Error {}
 
     let writing = DispatchSemaphore(value: 1)
+    var onAbort: (() -> Void)?
     private let failsToWrite: Bool
 
     init(failsToWrite: Bool = false) {
@@ -142,4 +163,5 @@ private final class FakeEncoder: Encoder, @unchecked Sendable {
 
     func finish() throws {}
     func cancel() {}
+    func abort() { onAbort?() }
 }

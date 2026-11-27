@@ -92,7 +92,10 @@ def main():
         totalrecall, transcribe = find_tool("totalrecall"), transcribe_command(args.language)
         print(f"Recording {meeting.title} until Ctrl-C")
         threading.Thread(target=add_to_calendar, args=(meeting, calendars), daemon=True).start()
-        record(totalrecall, transcribe, meeting_dir(args.root, meeting), lambda: None)
+        try:
+            record(totalrecall, transcribe, meeting_dir(args.root, meeting), lambda: None)
+        except RecordingFailed as error:
+            sys.exit(f"error: couldn't record {meeting.title}: {error}")
         return
     if args.dry_run:
         for meeting in todays_meetings(calendars):
@@ -122,7 +125,16 @@ def main():
             continue
 
         print(f"Recording {meeting.title} until Ctrl-C")
-        quit_after = record(totalrecall, transcribe, meeting_dir(args.root, meeting), warnings.check)
+        try:
+            quit_after = record(totalrecall, transcribe, meeting_dir(args.root, meeting), warnings.check)
+        except RecordingFailed as error:
+            # Not done: tried again while it is still underway.
+            print(f"Couldn't record {meeting.title}: {error}; trying again in a minute")
+            try:
+                sleep_until(RECHECK_SECONDS)
+            except KeyboardInterrupt:
+                return
+            continue
         done.add(meeting)
         if quit_after:
             return
@@ -235,9 +247,13 @@ def short_name(title, max_length=40):
     return name or "meeting"
 
 
+class RecordingFailed(Exception):
+    """totalrecall exited with an error, such as when it could not start; it has said why."""
+
+
 def record(totalrecall, transcribe, directory, tick):
     """Records into `directory` until Ctrl-C, calling `tick` every second meanwhile. Never stops the recording itself.
-    Returns True when a second Ctrl-C asks to quit."""
+    Returns True when a second Ctrl-C asks to quit; raises RecordingFailed when totalrecall fails."""
     directory.mkdir(parents=True, exist_ok=True)
     audio, text = free_paths(directory)
     print(f"  {audio}\n  {text}")
@@ -258,13 +274,19 @@ def record(totalrecall, transcribe, directory, tick):
         recorder.wait()
         transcriber.wait()
         return True
+    if recorder.returncode != 0:
+        raise RecordingFailed(f"totalrecall exited with status {recorder.returncode}")
     return False
 
 
 def free_paths(directory):
-    """rec.mp3 and transcript.txt, or rec-2.mp3 and transcript-2.txt and so on when restarted mid-meeting."""
+    """rec.mp3 and transcript.txt, or rec-2.mp3 and transcript-2.txt and so on when restarted mid-meeting. The partial
+    recording a crash left counts as a recording: totalrecall won't start over it."""
     suffix, number = "", 1
-    while (directory / f"rec{suffix}.mp3").exists() or (directory / f"transcript{suffix}.txt").exists():
+    while any(
+        (directory / name).exists()
+        for name in (f"rec{suffix}.mp3", f"rec{suffix}.mp3.partial.caf", f"transcript{suffix}.txt")
+    ):
         number += 1
         suffix = f"-{number}"
     return directory / f"rec{suffix}.mp3", directory / f"transcript{suffix}.txt"

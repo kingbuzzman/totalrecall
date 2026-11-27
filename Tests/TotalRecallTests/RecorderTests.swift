@@ -175,6 +175,19 @@ struct RecorderTests {
         #expect(sink.left.count == 4_800)
     }
 
+    @Test func keepsTheRecordingWhenTheRawSinkFails() throws {
+        let recorder = makeRecorder(isolation: false, rawSink: FailingSink())
+        recorder.appendMicrophone(ramp(9_600), hostTime: clock.at(milliseconds: 0), session: 1)
+        recorder.appendSystem(ramp(9_600, scale: -1e-5), hostTime: clock.at(milliseconds: 0))
+        recorder.startRecording(at: clock.at(milliseconds: 100))
+        recorder.stopRecording(at: clock.at(milliseconds: 200))
+
+        #expect(throws: (any Error).self) { try recorder.close() }
+
+        #expect(sink.left.count == 4_800)
+        #expect(sink.isClosed)
+    }
+
     @Test func cancelsEchoWithoutChangingTheLength() throws {
         let recorder = makeRecorder(echoCancellation: true)
         var noise = Noise(seed: 7)
