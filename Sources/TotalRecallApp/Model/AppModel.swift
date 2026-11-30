@@ -75,6 +75,10 @@ final class AppModel {
     private var lastCalendarRead = Date.distantPast
     /// How many of today's meetings' starts and ends have passed: when it changes, so do their places in the menu.
     private var boundariesPassed = 0
+    /// Since when the Mac has been awake for its user, and the meetings it was opened in the middle of, each asked
+    /// about once: see `startDueMeeting()`.
+    @ObservationIgnored private(set) var wakefulness = Wakefulness()
+    var askedMeetings: Set<ScheduledMeeting> = []
     private var observers: [any NSObjectProtocol] = []
     /// Played with each warning, as `record-meetings` does: one of macOS's own sounds, softly.
     private let chime: NSSound? = {
@@ -345,6 +349,7 @@ extension AppModel {
         set(\.recordedMeetings, to: recordedMeetings.intersection(today.union(meeting?.scheduled.map { [$0] } ?? [])))
         set(\.skippedMeetings, to: skippedMeetings.intersection(today))
         warnedMeetings.formIntersection(today)
+        askedMeetings.formIntersection(today)
         tick()
     }
 
@@ -354,10 +359,11 @@ extension AppModel {
         if self[keyPath: path] != value { self[keyPath: path] = value }
     }
 
-    /// Every second: warns of the meetings about to start, and starts recording the next one once it has started, if
-    /// nothing is being recorded, that is on and a display is awake. Reads the calendar again every minute.
+    /// Every second: warns of the meetings about to start, and starts recording the next one once it has started, or
+    /// asks about it (`startDueMeeting()`). Reads the calendar again every minute.
     private func tick() {
         now = Date()
+        wakefulness.look(now: now, uptime: ProcessInfo.processInfo.systemUptime, isAwake: aDisplayIsAwake())
         if now.timeIntervalSince(lastCalendarRead) >= 60 { return readCalendar() }
         updateElapsed()
         let boundaries = todaysMeetings.reduce(0) { $0 + ($1.start <= now ? 1 : 0) + ($1.end <= now ? 1 : 0) }
@@ -378,14 +384,7 @@ extension AppModel {
             chime?.stop()
             chime?.play()
         }
-        let excludedFromStart = recordedMeetings.union(skippedMeetings)
-        if AppSettings.recordsAutomatically, !isRecording,
-            let next = MeetingSchedule.next(in: todaysMeetings, excluding: excludedFromStart, now: now),
-            next.start <= now, aDisplayIsAwake()
-        {
-            log.info("“\(next.title, privacy: .public)” started: recording it")
-            record(next)
-        }
+        startDueMeeting()
     }
 
     /// Only while a menu is open, and the pointer on none of its items: a change redraws the menu, which throws off the

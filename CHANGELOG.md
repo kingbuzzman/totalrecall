@@ -4,6 +4,8 @@ Each release's notes on GitHub come from its section here (see `.github/workflow
 
 ## Unreleased
 
+## 0.8.0
+
 ### totalrecall
 
 - Fixed: speakers heard by the microphone more than 0.12 s late (up to 3 s) were left in; the echo is now found and removed.
@@ -22,6 +24,7 @@ Each release's notes on GitHub come from its section here (see `.github/workflow
 ### TotalRecall.app
 
 - Fixed: a sleeping Mac's background wakes could start recording a meeting, which then held up the next ones; it now waits for a display to wake.
+- Opening the Mac in the middle of a meeting asks whether to record it (Record Now, for a minute) instead of recording it.
 - Fixed: a recording that started silent lost the You/Them split, so its transcript had unlabeled lines.
 - People: a clip's menu moves it to who it is, or to a new person.
 - Transcript window: right-click lines to change who said them, in transcript.txt too; Open… does it for older ones.

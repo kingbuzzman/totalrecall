@@ -1,0 +1,164 @@
+import json
+import os
+import subprocess
+import sys
+import tempfile
+import time
+import unittest
+from pathlib import Path
+
+SCRIPT = Path(__file__).resolve().parents[2] / "scripts" / "test-timeouts"
+
+# A stand-in for `swift test`: plays the steps of the scenario file it is given into the event stream, then exits with
+# its status. It writes its process ID next to the scenario, to tell it was stopped.
+STAND_IN = """
+import json, os, sys, time
+scenario_path = sys.argv[1]
+scenario = json.load(open(scenario_path))
+path = sys.argv[sys.argv.index("--event-stream-output-path") + 1]
+open(scenario_path + ".pid", "w").write(str(os.getpid()))
+stream = None
+for step in scenario["steps"]:
+    if step == "open":
+        stream = open(path, "w")
+    elif step == "close":
+        stream.close()
+    elif isinstance(step, (int, float)):
+        time.sleep(step)
+    else:
+        stream.write(json.dumps(step) + "\\n")
+        stream.flush()
+sys.exit(scenario.get("exit", 0))
+"""
+
+
+class TestTimeoutsTests(unittest.TestCase):
+    def test_returns_the_tests_exit_status(self):
+        result = run_tests(["open", *started_run(test("Probe.quick()")), *ran("Probe.quick()")], exit=3)
+        self.assertEqual(result.returncode, 3)
+
+    def test_stops_a_test_running_past_its_limit(self):
+        result = run_tests(["open", *started_run(test("Probe.hangs()")), started("Probe.hangs()"), 60])
+        self.assertEqual(result.returncode, 1)
+        self.assertIn("timed out: Probe.hangs() (Probe/Probe.swift:3)", result.stderr)
+        self.assertIn("past its 1 s limit", result.stderr)
+        self.assertFalse(is_running(result.stand_in))
+
+    def test_gives_a_test_tagged_with_a_timeout_that_limit(self):
+        result = run_tests(
+            ["open", *started_run(test("Probe.slow()", tags=[".timeout4s"])), started("Probe.slow()"), 2,
+             ended("Probe.slow()")]
+        )
+        self.assertEqual(result.returncode, 0, result.stderr)
+
+    def test_gives_a_test_with_several_timeout_tags_the_longest(self):
+        result = run_tests(
+            ["open", *started_run(test("Probe.slow()", tags=[".timeout4s", ".timeout2s"])), started("Probe.slow()"),
+             3, ended("Probe.slow()")]
+        )
+        self.assertEqual(result.returncode, 0, result.stderr)
+
+    def test_times_each_case_of_a_parameterized_test(self):
+        test_id = "Probe.cases(n:)"
+        result = run_tests(
+            ["open", *started_run(test(test_id, parameterized=True)), started(test_id),
+             started(test_id, case="1"), ended(test_id, case="1"), started(test_id, case="2"), 60]
+        )
+        self.assertEqual(result.returncode, 1)
+        self.assertIn("timed out: Probe.cases(n:) [2]", result.stderr)
+
+    def test_follows_one_test_process_after_another(self):
+        result = run_tests(
+            ["open", *started_run(test("First.quick()")), *ran("First.quick()"), "close",
+             "open", *started_run(test("Second.hangs()")), started("Second.hangs()"), 60]
+        )
+        self.assertEqual(result.returncode, 1)
+        self.assertIn("timed out: Second.hangs()", result.stderr)
+
+    def test_fails_when_no_test_run_shows_up_in_the_stream(self):
+        result = run_tests([])
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("no test run showed up", result.stderr)
+
+    def test_fails_on_another_version_of_the_stream(self):
+        record = test("Probe.quick()")
+        record["version"] = 1
+        result = run_tests(["open", event("runStarted"), record, 60])
+        self.assertEqual(result.returncode, 1)
+        self.assertIn("the event stream is version 1", result.stderr)
+        self.assertFalse(is_running(result.stand_in))
+
+    def test_fails_on_a_timeout_tag_it_cannot_read(self):
+        result = run_tests(["open", *started_run(test("Probe.quick()", tags=[".timeout1m"])), 60])
+        self.assertEqual(result.returncode, 1)
+        self.assertIn("is tagged .timeout1m, which isn't a timeout", result.stderr)
+
+
+def run_tests(steps, exit=0):
+    """Runs the script on the stand-in playing `steps`, with a limit of 1 s a test; the result has its process ID."""
+    with tempfile.TemporaryDirectory() as directory:
+        directory = Path(directory)
+        stand_in = directory / "swift-test.py"
+        stand_in.write_text(STAND_IN)
+        scenario = directory / "scenario.json"
+        scenario.write_text(json.dumps({"steps": steps, "exit": exit}))
+        result = subprocess.run(
+            [str(SCRIPT), "--seconds", "1", sys.executable, str(stand_in), str(scenario)],
+            capture_output=True,
+            text=True,
+            timeout=60,
+            env={**os.environ, "GITHUB_ACTIONS": ""},
+        )
+        pid_file = Path(f"{scenario}.pid")
+        result.stand_in = int(pid_file.read_text()) if pid_file.exists() else None
+        return result
+
+
+def is_running(pid):
+    try:
+        os.kill(pid, 0)
+    except ProcessLookupError:
+        return False
+    return True
+
+
+def test(test_id, tags=(), parameterized=False):
+    payload = {
+        "kind": "function",
+        "id": f"{test_id}/Probe.swift:3:2",
+        "name": test_id.split(".")[-1],
+        "isParameterized": parameterized,
+        "sourceLocation": {"fileID": "Probe/Probe.swift", "line": 3, "column": 2},
+    }
+    if tags:
+        payload["_tags"] = list(tags)
+    return {"version": 0, "kind": "test", "payload": payload}
+
+
+def event(kind, test_id=None, case=None):
+    payload = {"kind": kind, "instant": {"absolute": time.monotonic(), "since1970": time.time()}, "messages": []}
+    if test_id is not None:
+        payload["testID"] = f"{test_id}/Probe.swift:3:2"
+    if case is not None:
+        payload["_testCase"] = {"id": f"case {case}", "displayName": case}
+    return {"version": 0, "kind": "event", "payload": payload}
+
+
+def started_run(*records):
+    return [*records, event("runStarted")]
+
+
+def started(test_id, case=None):
+    return event("testCaseStarted" if case else "testStarted", test_id, case)
+
+
+def ended(test_id, case=None):
+    return event("testCaseEnded" if case else "testEnded", test_id, case)
+
+
+def ran(test_id):
+    return [started(test_id), ended(test_id)]
+
+
+if __name__ == "__main__":
+    unittest.main()

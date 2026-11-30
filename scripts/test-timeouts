@@ -1,0 +1,278 @@
+#!/usr/bin/env python3
+"""Runs the Swift tests with a time limit on each test, as pytest-timeout does: 15 s, or longer for a test tagged with
+a timeout, such as .timeout60s for 60 s. A tag on a suite gives every test in it that limit; a test with several gets
+the longest; each case of a parameterized test gets its own.
+
+A test still running past its limit stops the run there and then, loudly: its name and place, how long it ran, the other
+tests still running, and a sample of the test process's threads, which shows where it is stuck. Then it fails.
+
+It follows the tests from Swift Testing's event stream, as each starts and ends, from outside the test process: it still
+stops a run whose tests hold up every thread, as a deadlock does, which Swift Testing's own .timeLimit, in whole
+minutes only, can't. It runs no more tests at once than the Mac has cores, so that a test's time counts from when it
+runs rather than from when it was queued behind the others.
+
+It fails as loudly when it can't keep the time limits, rather than letting the tests run unwatched: when no test run
+shows up in the stream, the stream is another version than it reads, or a timeout tag doesn't read as one.
+
+Usage: scripts/test-timeouts [--seconds SECONDS] swift test [ARGUMENTS...]
+"""
+
+import json
+import os
+import re
+import select
+import signal
+import subprocess
+import sys
+import tempfile
+import time
+
+DEFAULT_SECONDS = 15
+STREAM_VERSION = 0
+TIMEOUT_TAG = re.compile(r"\.timeout(\d+)s")
+NAME = "test-timeouts"
+
+
+class StreamError(Exception):
+    """The event stream is not as this reads it, so the time limits can't be kept."""
+
+
+class Test:
+    """A test function, as the stream describes it."""
+
+    def __init__(self, record, default_seconds):
+        self.id = record["id"]
+        self.is_parameterized = record.get("isParameterized", False)
+        location = record.get("sourceLocation", {})
+        self.file = location.get("_filePath") or location.get("filePath")
+        self.place = f"{location.get('fileID', '?')}:{location.get('line', '?')}"
+        self.seconds = limit(record, default_seconds)
+
+    @property
+    def name(self):
+        """Its ID without the place it is at: "TotalRecallTests.RecordingSoftwareTests/savesIt(fileExtension:)"."""
+        return self.id.rsplit("/", 1)[0] if "/" in self.id else self.id
+
+
+def limit(record, default_seconds):
+    """A test's time limit, in seconds: its longest timeout tag, or `default_seconds` without one."""
+    seconds = []
+    for tag in record.get("_tags", record.get("tags", [])):
+        if not tag.startswith(".timeout"):
+            continue
+        match = TIMEOUT_TAG.fullmatch(tag)
+        if not match:
+            raise StreamError(
+                f"{record['id']} is tagged {tag}, which isn't a timeout: one reads .timeout<seconds>s, such as .timeout60s"
+            )
+        seconds.append(int(match.group(1)))
+    return max(seconds, default=default_seconds)
+
+
+class Running:
+    """The tests the stream says are running, and since when, on this script's clock."""
+
+    def __init__(self, default_seconds):
+        self.default_seconds = default_seconds
+        self.tests = {}
+        self.suites = set()
+        # (test ID, case ID or None) -> (since, the case's name or None)
+        self.running = {}
+        self.runs = 0
+        self.pending = b""
+
+    def feed(self, data, now):
+        lines = (self.pending + data).split(b"\n")
+        self.pending = lines.pop()
+        for line in lines:
+            if line.strip():
+                self.handle(json.loads(line), now)
+
+    def handle(self, record, now):
+        if record.get("version") != STREAM_VERSION:
+            raise StreamError(f"the event stream is version {record.get('version')!r}; this reads version {STREAM_VERSION}")
+        payload = record["payload"]
+        if record["kind"] == "test":
+            if payload["kind"] == "suite":
+                self.suites.add(payload["id"])
+            else:
+                test = Test(payload, self.default_seconds)
+                self.tests[test.id] = test
+        elif record["kind"] == "event":
+            kind = payload["kind"]
+            if kind == "runStarted":
+                self.runs += 1
+            elif kind in ("testStarted", "testEnded", "testCaseStarted", "testCaseEnded"):
+                self.handle_test_event(kind, payload, now)
+
+    def handle_test_event(self, kind, payload, now):
+        test_id = payload["testID"]
+        if test_id in self.suites:
+            return
+        test = self.tests.get(test_id)
+        if test is None:
+            raise StreamError(f"{kind} for {test_id}, a test the stream never described")
+        # A parameterized test's cases are timed each, any other test as a whole.
+        is_case = kind.startswith("testCase")
+        if is_case != test.is_parameterized:
+            return
+        case = payload.get("_testCase") or payload.get("testCase")
+        if is_case and not case:
+            raise StreamError(f"{kind} for {test_id} doesn't say which case")
+        key = (test_id, case["id"] if case else None)
+        if kind.endswith("Started"):
+            self.running[key] = (now, case.get("displayName") if case else None)
+        else:
+            self.running.pop(key, None)
+
+    def describe(self, key, now):
+        """A running test, as "Suite/test() [case] (File.swift:12)"; how long it has run; and its limit."""
+        test = self.tests[key[0]]
+        since, case = self.running[key]
+        name = f"{test.name} [{case}]" if case is not None else test.name
+        return f"{name} ({test.place})", now - since, test.seconds
+
+    def overdue(self, now):
+        return [key for key, (since, _) in self.running.items() if now - since > self.tests[key[0]].seconds]
+
+
+def main(arguments):
+    seconds = DEFAULT_SECONDS
+    if arguments[:1] == ["--seconds"]:
+        seconds = int(arguments[1])
+        arguments = arguments[2:]
+    if not arguments:
+        print(__doc__.strip().splitlines()[-1], file=sys.stderr)
+        return 2
+    return run(arguments, seconds)
+
+
+def run(command, seconds):
+    with tempfile.TemporaryDirectory(prefix=f"{NAME}.") as directory:
+        stream = os.path.join(directory, "events")
+        os.mkfifo(stream)
+        # Open for writing too, so it never reads an end of the stream: each test process writes to it in turn.
+        descriptor = os.open(stream, os.O_RDWR | os.O_NONBLOCK)
+        try:
+            process = subprocess.Popen(
+                command
+                + [
+                    "--event-stream-output-path",
+                    stream,
+                    "--event-stream-version",
+                    str(STREAM_VERSION),
+                    "--experimental-maximum-parallelization-width",
+                    str(os.cpu_count() or 1),
+                ]
+            )
+            return watch(process, descriptor, Running(seconds), directory)
+        finally:
+            os.close(descriptor)
+
+
+def watch(process, descriptor, running, directory):
+    """Follows the tests until the process ends, or a test runs past its limit, and returns the exit status."""
+    try:
+        while True:
+            exited = process.poll() is not None
+            readable, _, _ = select.select([descriptor], [], [], 0 if exited else 0.25)
+            now = time.monotonic()
+            if readable:
+                running.feed(os.read(descriptor, 1 << 16), now)
+            overdue = running.overdue(now)
+            if overdue:
+                return timed_out(process, running, overdue, now, directory)
+            if exited and not readable:
+                break
+    except StreamError as error:
+        stop(process)
+        loud(f"{error}, so the tests' time limits can't be kept; stopped the tests")
+        return 1
+    except KeyboardInterrupt:
+        process.wait()
+        return 130
+    if running.runs == 0:
+        loud(
+            "no test run showed up in Swift Testing's event stream, so no time limit was kept: swift test no longer "
+            "writes it as this script asks"
+        )
+        return process.returncode or 1
+    return process.returncode
+
+
+def timed_out(process, running, overdue, now, directory):
+    name, elapsed, seconds = running.describe(overdue[0], now)
+    loud(f"timed out: {name}, still running after {elapsed:.1f} s, past its {seconds} s limit", running.tests[overdue[0][0]])
+    for key in running.running:
+        if key != overdue[0]:
+            name, elapsed, seconds = running.describe(key, now)
+            print(f"{NAME}: still running too: {name}, for {elapsed:.1f} s of its {seconds} s", file=sys.stderr)
+    print(
+        f"{NAME}: if it needs longer, tag it, or its suite, with a longer limit, such as .timeout60s",
+        file=sys.stderr,
+    )
+    processes = [process.pid] + descendants(process.pid)
+    for pid in test_processes(processes):
+        print_sample(pid, directory)
+    stop(process, processes)
+    print(f"{NAME}: stopped the tests", file=sys.stderr)
+    return 1
+
+
+def loud(message, test=None):
+    """`message` on standard error, and as an error annotation on GitHub Actions, at `test`'s place when given."""
+    print(f"{NAME}: error: {message}", file=sys.stderr)
+    if os.environ.get("GITHUB_ACTIONS") == "true":
+        where = ""
+        if test is not None and test.file:
+            line = test.place.rsplit(":", 1)[-1]
+            where = f" file={os.path.relpath(test.file)},line={line}"
+        print(f"::error{where}::{message}", file=sys.stderr)
+    sys.stderr.flush()
+
+
+def descendants(pid):
+    children = subprocess.run(["pgrep", "-P", str(pid)], capture_output=True, text=True).stdout.split()
+    found = []
+    for child in map(int, children):
+        found += [child] + descendants(child)
+    return found
+
+
+def test_processes(pids):
+    """The processes running the tests, which load a .xctest bundle; all of `pids` when none does."""
+    found = []
+    for pid in pids:
+        command = subprocess.run(["ps", "-o", "command=", "-p", str(pid)], capture_output=True, text=True).stdout
+        if ".xctest" in command:
+            found.append(pid)
+    return found or pids
+
+
+def print_sample(pid, directory):
+    """Every thread's stack in process `pid`, as `sample` records them over a second: its call graph."""
+    path = os.path.join(directory, f"sample-{pid}.txt")
+    result = subprocess.run(["sample", str(pid), "1", "-file", path], capture_output=True, text=True)
+    if result.returncode != 0 or not os.path.exists(path):
+        print(f"{NAME}: couldn't sample process {pid}: {result.stderr.strip()}", file=sys.stderr)
+        return
+    with open(path, errors="replace") as file:
+        lines = file.read().splitlines()
+    start = next((i for i, line in enumerate(lines) if line.startswith("Call graph:")), 0)
+    end = next((i for i, line in enumerate(lines) if line.startswith("Total number in stack")), len(lines))
+    print(f"{NAME}: the threads of process {pid}:", file=sys.stderr)
+    print("\n".join(lines[start:end]), file=sys.stderr)
+
+
+def stop(process, processes=None):
+    """Kills the tests: `process` and everything it started, found before any is killed, as an orphan has no parent."""
+    for pid in processes or [process.pid] + descendants(process.pid):
+        try:
+            os.kill(pid, signal.SIGKILL)
+        except ProcessLookupError:
+            pass
+    process.wait()
+
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv[1:]))

@@ -12,12 +12,28 @@ extension AppModel {
             title: MeetingSchedule.warning(for: meeting, now: now),
             body: body,
             kind: .meeting,
-            info: [
-                InfoKey.title: meeting.title,
-                InfoKey.start: String(meeting.start.timeIntervalSinceReferenceDate),
-                InfoKey.end: String(meeting.end.timeIntervalSinceReferenceDate),
-            ]
+            info: info(of: meeting)
         )
+    }
+
+    /// "“Standup” is underway", with Record Now and Skip, on opening the Mac in the middle of it, rather than recording
+    /// it: taken away after a minute.
+    func announceUnderway(_ meeting: ScheduledMeeting) {
+        notifier.post(
+            title: "“\(meeting.shortTitle)” is underway",
+            body: "It started at \(meeting.start.shortTime), while the Mac was asleep. Record it now?",
+            kind: .meeting,
+            info: info(of: meeting),
+            removedAfter: 60
+        )
+    }
+
+    private func info(of meeting: ScheduledMeeting) -> [String: String] {
+        [
+            InfoKey.title: meeting.title,
+            InfoKey.start: String(meeting.start.timeIntervalSinceReferenceDate),
+            InfoKey.end: String(meeting.end.timeIntervalSinceReferenceDate),
+        ]
     }
 
     /// "Recording “Standup”", with Stop Recording.

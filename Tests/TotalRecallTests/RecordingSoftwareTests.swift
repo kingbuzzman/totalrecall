@@ -6,13 +6,13 @@ import Testing
 
 struct RecordingSoftwareTests {
     @Test(arguments: ["caf", "m4a", "mp4"])
-    func writesWhatRecordedTheFileLeavingItsAudioAsItWas(fileExtension: String) throws {
-        try withTemporaryDirectory { directory in
+    func writesWhatRecordedTheFileLeavingItsAudioAsItWas(fileExtension: String) async throws {
+        try await withTemporaryDirectory { directory in
             let url = directory.appending(path: "out.\(fileExtension)")
             try writeTone(to: url)
             let audio = try samples(of: url)
 
-            writeSoftware("TotalRecall 1.2.3", into: url)
+            try await offThePool { writeSoftware("TotalRecall 1.2.3", into: url) }
 
             #expect(encodingApplication(of: url) == "TotalRecall 1.2.3")
             #expect(try samples(of: url) == audio)
@@ -35,8 +35,8 @@ struct RecordingSoftwareTests {
     }
 
     @Test(arguments: ["caf", "m4a"])
-    func savingARecordingWritesWhatRecordedItAndTheRawAudio(fileExtension: String) throws {
-        try withTemporaryDirectory { directory in
+    func savingARecordingWritesWhatRecordedItAndTheRawAudio(fileExtension: String) async throws {
+        try await withTemporaryDirectory { directory in
             let output = OutputFile(
                 path: directory.appending(path: "out.\(fileExtension)").path,
                 environment: ["TOTALRECALL_RAW": "1"]
@@ -44,7 +44,7 @@ struct RecordingSoftwareTests {
             try writeTone(to: output.partialURL)
             try writeTone(to: try #require(output.rawURL))
 
-            try output.save(software: "TotalRecall 1.2.3")
+            try await offThePool { try output.save(software: "TotalRecall 1.2.3") }
 
             #expect(encodingApplication(of: output.url) == "TotalRecall 1.2.3")
             #expect(encodingApplication(of: try #require(output.rawURL)) == "TotalRecall 1.2.3")

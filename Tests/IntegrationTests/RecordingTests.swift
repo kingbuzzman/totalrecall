@@ -4,7 +4,7 @@ import Shared
 import Testing
 
 /// totalrecall against fake microphones and speakers, checked by the click tracks it records.
-@Suite(.serialized, .needsAudioRig, .retriedOnCI, .audioRig)
+@Suite(.serialized, .needsAudioRig, .retriedOnCI, .audioRig, .tags(.timeout60s))
 struct RecordingTests {
     var rig: AudioRig { AudioRig.current! }
 
@@ -295,7 +295,7 @@ struct RecordingTests {
         expectNoLostAudio(file.clicks(on: .left, pitches: [Pitch.micA], skipStart: 0.5, skipEnd: 0.3), atLeast: 35)
     }
 
-    @Test(.enabled(if: ProcessInfo.processInfo.environment["LONG"] == "1", "set LONG=1 to run"))
+    @Test(.enabled(if: ProcessInfo.processInfo.environment["LONG"] == "1", "set LONG=1 to run"), .tags(.timeout400s))
     func staysInSyncOverTwoMinutes() async throws {
         let recording = try await TotalRecallProcess.record(
             to: TestEnvironment.result("long.wav"),

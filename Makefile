@@ -85,6 +85,10 @@ STRICT := scripts/no-warnings.sh
 # Runs the tests under a pseudo-terminal, so their progress is printed as it happens: into a pipe, such as CI's log, it
 # is buffered, and a run that hangs shows nothing of the tests since the last flush.
 UNBUFFERED := script -q /dev/null
+# Fails the run, loudly, when a test runs past TEST_SECONDS, or past the limit of a tag such as .timeout60s on it or its
+# suite: see scripts/test-timeouts.
+TEST_SECONDS ?= 15
+TIMED := scripts/test-timeouts --seconds $(TEST_SECONDS)
 
 all: $(TOOLS)
 
@@ -160,7 +164,7 @@ $(RELEASE_APP): $(APP)
 # reads when it plans a model again, comes out wrong in the tests rather than now and then in a long recording.
 test: $(TOOLS) $(SPEEXDSP)/lib/libspeexdsp.a $(if $(TESTS),,test-scripts)
 	$(STRICT) swift build $(SWIFTPM) --build-tests
-	MallocScribble=1 $(UNBUFFERED) swift test $(SWIFTPM) --skip-build $(if $(TESTS),--filter '$(TESTS)') </dev/null
+	MallocScribble=1 $(UNBUFFERED) $(TIMED) swift test $(SWIFTPM) --skip-build $(if $(TESTS),--filter '$(TESTS)') </dev/null
 
 # The tests of scripts/, such as record-meetings, with stand-ins for the tools it runs.
 test-scripts:
@@ -169,7 +173,7 @@ test-scripts:
 # The tests again, on the build instrumented for coverage; fails below COVERAGE_MIN. Takes TESTS like make test.
 coverage: coverage-build $(if $(TESTS),,test-scripts)
 	COVERAGE_MIN=$(COVERAGE_MIN) COVERAGE_REPORT=$(COVERAGE_REPORT) scripts/coverage.sh "$$($(MAKE) -s coverage-bin)" \
-		$(UNBUFFERED) swift test --skip-build $(COVERAGE_FLAGS) $(if $(TESTS),--filter '$(TESTS)') </dev/null
+		$(UNBUFFERED) $(TIMED) swift test --skip-build $(COVERAGE_FLAGS) $(if $(TESTS),--filter '$(TESTS)') </dev/null
 
 coverage-build: $(SOURCES) $(SPEAKER_MODEL_FILES) $(BUILD)/TotalRecall/Info.plist $(SPEEXDSP)/lib/libspeexdsp.a
 	$(STRICT) swift build --build-tests $(COVERAGE_FLAGS)

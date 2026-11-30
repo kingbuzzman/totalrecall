@@ -77,13 +77,15 @@ final class Notifier: NSObject, UNUserNotificationCenterDelegate, Sendable {
     }
 
     /// Posts a notification; of `kind`, for its buttons, with `info` for what they act on; clicking it shows the file
-    /// at `url`, if any, in Finder.
+    /// at `url`, if any, in Finder. With `seconds`, it is taken away that long after, from the screen and from
+    /// Notification Center.
     func post(
         title: String,
         body: String,
         kind: Kind? = nil,
         info: [String: String] = [:],
-        revealing url: URL? = nil
+        revealing url: URL? = nil,
+        removedAfter seconds: TimeInterval? = nil
     ) {
         guard let center else { return }
         let content = UNMutableNotificationContent()
@@ -93,7 +95,13 @@ final class Notifier: NSObject, UNUserNotificationCenterDelegate, Sendable {
         var info = info
         info[Self.revealKey] = url?.path
         content.userInfo = info
-        center.add(UNNotificationRequest(identifier: UUID().uuidString, content: content, trigger: nil))
+        let identifier = UUID().uuidString
+        center.add(UNNotificationRequest(identifier: identifier, content: content, trigger: nil))
+        if let seconds {
+            DispatchQueue.main.asyncAfter(deadline: .now() + seconds) { [self] in
+                self.center?.removeDeliveredNotifications(withIdentifiers: [identifier])
+            }
+        }
     }
 
     /// Shows banners even while the app is the active one, such as with Settings open.
