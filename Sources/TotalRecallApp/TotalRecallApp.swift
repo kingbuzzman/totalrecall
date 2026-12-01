@@ -55,6 +55,8 @@ struct TotalRecallApp: App {
 @MainActor
 final class AppDelegate: NSObject, NSApplicationDelegate {
     let model = AppModel()
+    /// The assistant's window, shown and hidden as the assistant says.
+    private var assistantPanel: AssistantPanel?
 
     func applicationWillFinishLaunching(_ notification: Notification) {
         // A write to a pipe whose reader has gone, such as a transcript that stopped, fails instead of killing the app.
@@ -63,6 +65,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
     func applicationDidFinishLaunching(_ notification: Notification) {
         HiddenPeopleItem.start()
+        assistantPanel = AssistantPanel(assistant: model.assistant)
         // The menu bar icon's window is made as the app finishes launching; it is there on the next turn of the run loop.
         DispatchQueue.main.async { MenuBarIconSharing.apply() }
         NotificationCenter.default.addObserver(forName: SettingsFile.didChange, object: nil, queue: .main) {

@@ -13,7 +13,7 @@ import os
 /// recorded; it never stops a recording itself.
 @MainActor @Observable
 final class AppModel {
-    private(set) var state = State.idle
+    private(set) var state = State.idle { didSet { assistant.follow(state, language: transcriptLanguage) } }
     /// The meeting being recorded, or the last one, which Continue records into again.
     var meeting: Meeting?
     /// The transcript of the latest recording so far, line by line, and the words still being recognized.
@@ -66,6 +66,8 @@ final class AppModel {
 
     let engine = RecordingEngine()
     let notifier = Notifier()
+    /// Says what the call is about, and what you could say next, while recording (see AppModel+Assistant.swift).
+    let assistant = Assistant()
     let log = Log.recording
     /// The latest recording's number: events of earlier ones, still finishing, leave the transcript shown alone.
     private var recordingID = 0
@@ -116,8 +118,8 @@ final class AppModel {
                 model.updateElapsed()
             }
         }
-        // Such as calendars turned off in Settings.
-        observe(SettingsFile.didChange) { model, _ in model.readCalendar() }
+        // Such as calendars turned off in Settings, or the assistant turned on.
+        observe(SettingsFile.didChange) { model, notification in model.settingsChanged(notification) }
         Task {
             await calendar.requestAccess()
             readCalendar()
@@ -277,7 +279,7 @@ final class AppModel {
             notifier.post(title: "Could not save the recording", body: reason)
             becameIdleIfDone()
         case .line, .rewritten, .liveText, .transcriptRestarted, .transcriptCaughtUp, .languageSwitchFailed:
-            if isLatest, shown.opened == nil { followTranscript(event) }
+            if isLatest { hearTranscript(event) }
         case .message(let message):
             if isLatest { lastMessage = message }
         case .voiceProcessing(let isOn):

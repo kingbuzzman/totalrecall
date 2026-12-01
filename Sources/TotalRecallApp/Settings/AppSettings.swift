@@ -31,6 +31,15 @@ enum AppSettings {
         static let hidesMenuBarIconFromCapture = "hidesMenuBarIconFromCapture"
         static let tunesEchoByHand = "tunesEchoByHand"
         static let echoLateSeconds = "echoLateSeconds"
+        static let assistantIsOn = "assistantIsOn"
+        static let assistantAgent = "assistantAgent"
+        static let assistantFlashModel = "assistantFlashModel"
+        static let assistantCarefulModel = "assistantCarefulModel"
+        static let assistantShowsHistory = "assistantShowsHistory"
+        static let assistantPlacement = "assistantPlacement"
+        static let assistantTopicPrompt = "assistantTopicPrompt"
+        static let assistantRepliesPrompt = "assistantRepliesPrompt"
+        static let assistantOpacity = "assistantOpacity"
     }
 
     /// How echo cancelling is tuned: automatically, unless set by hand in Settings › Recording to how late the
@@ -43,6 +52,59 @@ enum AppSettings {
     /// Whether the menu bar icon, red dot and all, is kept out of screenshots and screen sharing; on unless turned off.
     static var hidesMenuBarIconFromCapture: Bool {
         flag(Key.hidesMenuBarIconFromCapture, unset: true)
+    }
+
+    /// Whether the transcript window and the assistant are kept out of screenshots and screen sharing; on unless turned
+    /// off.
+    static var hidesTranscriptFromCapture: Bool {
+        flag(Key.hidesTranscriptFromCapture, unset: true)
+    }
+
+    /// Whether the assistant shows while recording; off unless turned on.
+    static var assistantIsOn: Bool {
+        flag(Key.assistantIsOn, unset: false)
+    }
+
+    /// The agent the assistant runs: Claude Code unless changed.
+    static var assistantAgent: AssistantAgent {
+        (file[Key.assistantAgent] as? String).flatMap(AssistantAgent.init) ?? .claude
+    }
+
+    /// Whether the assistant's window lists what the call has been about, as it went; off unless turned on there.
+    static var assistantShowsHistory: Bool {
+        get { flag(Key.assistantShowsHistory, unset: false) }
+        set { file[Key.assistantShowsHistory] = newValue }
+    }
+
+    /// Where the assistant's window opens: at the top right of the main display unless changed in Settings › Assistant.
+    static var assistantPlacement: AssistantPlacement {
+        get { AssistantPlacement(plist: file[Key.assistantPlacement]) }
+        set { if newValue != assistantPlacement { file[Key.assistantPlacement] = newValue.plist } }
+    }
+
+    /// How visible the assistant's window is while not in use, from 5% to all of it: 85% unless changed in Settings ›
+    /// Assistant.
+    static let defaultAssistantOpacity = 0.85
+    static var assistantOpacity: Double {
+        min(1, max(0.05, file[Key.assistantOpacity] as? Double ?? defaultAssistantOpacity))
+    }
+
+    /// What the assistant's topic is to say, and its replies: as set in Settings › Assistant, else as it comes.
+    static var assistantTopicPrompt: String {
+        (file[Key.assistantTopicPrompt] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines).nonEmpty
+            ?? AssistantPrompt.defaultTopic
+    }
+
+    static var assistantRepliesPrompt: String {
+        (file[Key.assistantRepliesPrompt] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines).nonEmpty
+            ?? AssistantPrompt.defaultReplies
+    }
+
+    /// The model the assistant's `tier` runs: as set, else the agent's own for it.
+    static func assistantModel(for tier: AssistantTier) -> String? {
+        let key = tier == .flash ? Key.assistantFlashModel : Key.assistantCarefulModel
+        return (file[key] as? String)?.trimmingCharacters(in: .whitespaces).nonEmpty
+            ?? assistantAgent.defaultModel(for: tier)
     }
 
     /// Whether meetings on the calendar are recorded when they start; on unless turned off.

@@ -85,8 +85,9 @@ struct TranscriptSettings: View {
             Section {
                 Toggle("Hide the transcript from screenshots and screen sharing", isOn: $hidesFromCapture)
                 Text(
-                    "Asks macOS to leave the transcript window out of screenshots and shared screens. Some apps that "
-                        + "share the screen may show it anyway. Turn it off to take a screenshot of it yourself."
+                    "Asks macOS to leave the transcript window and the assistant out of screenshots and shared "
+                        + "screens. Some apps that share the screen may show them anyway. Turn it off to take a "
+                        + "screenshot of them yourself."
                 )
                 .font(.caption)
                 .foregroundStyle(.secondary)

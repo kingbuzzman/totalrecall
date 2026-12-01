@@ -14,7 +14,10 @@ final class SettingsFile: @unchecked Sendable {
     @ObservationIgnored private let url: URL
     @ObservationIgnored private let lock = NSLock()
     @ObservationIgnored private let log = Log.app
-    private var values: [String: Any]
+    /// The settings, only ever touched holding `lock`. Its readers are told of a change by hand, once the lock is let
+    /// go: told in the change itself, as observation does, a view can be redrawn there and then, and read a setting,
+    /// which would wait for the lock the change holds, for ever. A slider's binding does just that as it is dragged.
+    @ObservationIgnored private var values: [String: Any]
 
     init(url: URL) {
         self.url = url
@@ -22,18 +25,31 @@ final class SettingsFile: @unchecked Sendable {
         values = saved as? [String: Any] ?? [:]
     }
 
-    /// The setting `key`, as a property list value; nil when unset. Setting it saves the file.
+    /// The setting `key`, as a property list value; nil when unset. Setting it saves the file, and says so with
+    /// `didChange`, unless it is that already: a control that sets what it shows, such as a slider snapping to its
+    /// steps, would otherwise set it again each time it is redrawn for it, without end.
     subscript(key: String) -> Any? {
-        get { lock.withLock { values[key] } }
+        get {
+            access(keyPath: \.values)
+            return lock.withLock { values[key] }
+        }
         set {
-            let all = lock.withLock {
+            let all: [String: Any]? = lock.withLock {
+                let old = values[key]
+                if old == nil && newValue == nil { return nil }
+                if let old, let newValue, (old as AnyObject).isEqual(newValue) { return nil }
                 values[key] = newValue
                 return values
             }
+            guard let all else { return }
+            withMutation(keyPath: \.values) {}
             save(all)
-            NotificationCenter.default.post(name: Self.didChange, object: self)
+            NotificationCenter.default.post(name: Self.didChange, object: self, userInfo: [Self.changedKey: key])
         }
     }
+
+    /// The key of the setting a `didChange` is about.
+    static let changedKey = "key"
 
     private func save(_ all: [String: Any]) {
         do {

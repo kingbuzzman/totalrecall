@@ -98,6 +98,20 @@ need icalbuddy.
   open, the app is in the Dock and Cmd-Tab like any other. It asks macOS to keep it out of screenshots and screen
   sharing, which some screen-sharing apps may not honor; turn that off in Settings to take a screenshot of it. The menu
   bar icon, red dot and all, is kept out of them the same way, unless turned off in Settings.
+- **Assistant**, off unless turned on in Settings › Assistant: while recording, a small window over all the others,
+  without a frame and out of the Dock, says what the call is about and a few things you could say next, from the
+  transcript as it comes, in the call's language. It fades a little while you're not using it, to 85% unless set
+  otherwise in Settings › Assistant › Window, and hides from the menu. Its clock button lists what the call has been
+  about, as it went, each subject with its time. It opens with each recording where Settings › Assistant › Window says,
+  in a corner or the middle of the top or bottom of any display; drag it anywhere from there. Settings › Assistant ›
+  Instructions says what the topic and the replies are to be, to fine-tune them. It runs Claude Code (`claude`) or
+  Cursor (`cursor-agent`), signed in as you, with two models, `claude-haiku-5-5` and `claude-sonnet-5-5` unless changed,
+  each given by its full name, such as `claude-opus-5-5`, which is that version and no other (a family alone, such as
+  `opus`, means its latest version, which can change); **Check** tries them and says which version each is, or why it
+  failed: a flash one that suggests replies within a second as the words come in, and a careful one that rereads the
+  whole call every 20 seconds, says what it's about (the subject being worked through, kept until the call moves on),
+  and corrects the replies. The agents run as processes of their own, off the app's main thread: one that fails or hangs
+  is stopped and tried again, and says why in the window; the recording never waits for it.
 - A notification says when a recording starts and when it's saved. Click the "saved" one to show the file in Finder.
   Some have buttons, under Options: **Record Now** and **Skip** on a meeting about to start, **Stop Recording** on a
   recording that started, **Try Again** when one could not start, and **Open Transcript** and **Restore Recording**

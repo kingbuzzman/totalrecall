@@ -85,6 +85,11 @@ struct MenuContent: View {
 
                 Button("Show Transcript") { openWindow(inFront: Self.transcriptWindow) }
                     .keyboardShortcut("t")
+                if model.assistant.isRunning {
+                    Button(model.assistant.isShown ? "Hide Assistant" : "Show Assistant") {
+                        model.assistant.isShown.toggle()
+                    }
+                }
             }
 
             Divider()

@@ -4,6 +4,15 @@ Each release's notes on GitHub come from its section here (see `.github/workflow
 
 ## Unreleased
 
+### TotalRecall.app
+
+- Assistant (Settings › Assistant, off by default): a small floating window says what the call is about and what you could say next, via `claude` or `cursor-agent`; a flash model answers live, a careful one corrects it.
+- Assistant: its clock button lists what the call has been about, as it went; drag it anywhere, from where Settings › Assistant › Window says it opens.
+- Assistant: how visible it is while not in use is set in Settings › Assistant › Window.
+- Assistant: Check, in Settings › Assistant, tries each model once and says which version it is, or why it failed.
+- Assistant: a model is a version (`claude-sonnet-5-5`) or a family's latest (`sonnet`), typed or picked from a list.
+- Assistant: it answers in the call's language; what the topic and replies say is editable in Settings › Assistant.
+
 ## 0.8.0
 
 ### totalrecall
