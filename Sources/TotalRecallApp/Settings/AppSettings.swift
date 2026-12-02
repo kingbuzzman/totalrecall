@@ -40,6 +40,11 @@ enum AppSettings {
         static let assistantTopicPrompt = "assistantTopicPrompt"
         static let assistantRepliesPrompt = "assistantRepliesPrompt"
         static let assistantOpacity = "assistantOpacity"
+        static let assistantPace = "assistantPace"
+        static let assistantShowsAnswersAsWritten = "assistantShowsAnswersAsWritten"
+        static let assistantHoldSeconds = "assistantHoldSeconds"
+        static let assistantHoldsWhileRead = "assistantHoldsWhileRead"
+        static let assistantKeepsTopic = "assistantKeepsTopic"
     }
 
     /// How echo cancelling is tuned: automatically, unless set by hand in Settings › Recording to how late the
@@ -87,6 +92,34 @@ enum AppSettings {
     static let defaultAssistantOpacity = 0.85
     static var assistantOpacity: Double {
         min(1, max(0.05, file[Key.assistantOpacity] as? Double ?? defaultAssistantOpacity))
+    }
+
+    /// When the assistant's quick agent suggests replies: when a sentence ends unless changed in Settings › Assistant.
+    static var assistantPace: AssistantPace {
+        (file[Key.assistantPace] as? String).flatMap(AssistantPace.init) ?? .sentences
+    }
+
+    /// Whether the assistant's answers show as they are written, rather than whole once done; off unless turned on.
+    static var assistantShowsAnswersAsWritten: Bool {
+        flag(Key.assistantShowsAnswersAsWritten, unset: false)
+    }
+
+    /// How many seconds each answer of the assistant's stays before a newer one may take its place: 10 unless changed
+    /// in Settings › Assistant, 0 for none.
+    static let defaultAssistantHoldSeconds = 10
+    static let assistantHoldChoices = [0, 5, 10, 15, 20, 30]
+    static var assistantHoldSeconds: Int {
+        max(0, file[Key.assistantHoldSeconds] as? Int ?? defaultAssistantHoldSeconds)
+    }
+
+    /// Whether the assistant's window stays as it is while the pointer is over it; on unless turned off.
+    static var assistantHoldsWhileRead: Bool {
+        flag(Key.assistantHoldsWhileRead, unset: true)
+    }
+
+    /// Whether the assistant keeps the topic in the same words until the subject changes; on unless turned off.
+    static var assistantKeepsTopic: Bool {
+        flag(Key.assistantKeepsTopic, unset: true)
     }
 
     /// What the assistant's topic is to say, and its replies: as set in Settings › Assistant, else as it comes.

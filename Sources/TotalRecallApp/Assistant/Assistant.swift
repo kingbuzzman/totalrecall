@@ -6,10 +6,12 @@ import os
 
 /// The assistant: while a recording goes on, and it is turned on in Settings › Assistant, two agents read the transcript
 /// as it comes, to say what the call is about and what you could say next, in a window over all the others (see
-/// AssistantPanel.swift). The flash one is told each line as it settles, and the words still being said, and suggests
-/// replies within a second or so. The careful one rereads the call every 20 seconds, in the background: it alone says
-/// what the call is about, from all of it, and its replies replace the flash one's, which is told them, to build on. Each answer shows as it is written. An agent that fails says why in the
-/// window and is tried again, less often the longer it keeps failing.
+/// AssistantPanel.swift). The flash one is told each line as it settles, and, if Settings says so, the words still being
+/// said, and suggests replies within a second or so. The careful one rereads the call every 20 seconds, in the
+/// background: it alone says what the call is about, from all of it, and its replies replace the flash one's, which is
+/// told them, to build on. Each answer shows whole once done, or as it is written, and stays a while, and while the
+/// pointer is over it, so that it can be read, as Settings says (see AssistantDisplay.swift). An agent that fails says
+/// why in the window and is tried again, less often the longer it keeps failing.
 ///
 /// None of it touches the recording, which goes on on queues of its own whatever the assistant does: the agents are
 /// processes of their own, started, fed and read on threads of their own (see AgentSession.swift); a crash or a hang of
@@ -24,6 +26,8 @@ final class Assistant {
         var carefulModel: String?
         var topicPrompt: String
         var repliesPrompt: String
+        var pace: AssistantPace
+        var keepsTopic: Bool
 
         static var current: Configuration {
             Configuration(
@@ -32,7 +36,9 @@ final class Assistant {
                 flashModel: AppSettings.assistantModel(for: .flash),
                 carefulModel: AppSettings.assistantModel(for: .careful),
                 topicPrompt: AppSettings.assistantTopicPrompt,
-                repliesPrompt: AppSettings.assistantRepliesPrompt
+                repliesPrompt: AppSettings.assistantRepliesPrompt,
+                pace: AppSettings.assistantPace,
+                keepsTopic: AppSettings.assistantKeepsTopic
             )
         }
 
@@ -41,12 +47,18 @@ final class Assistant {
         }
     }
 
+    /// What its agents said, and what of it shows, until it may change.
+    private(set) var display = AssistantDisplay()
     /// What it shows, and which agent last wrote it.
-    private(set) var advice = AssistantAdvice()
-    private(set) var adviceTier: AssistantTier?
+    var advice: AssistantAdvice { display.shown.advice }
+    var adviceTier: AssistantTier? { display.shown.tier }
     /// What the call has been about, as it went, from the start of the recording: each recap of the careful agent's
     /// that said something new.
-    private(set) var history = AssistantHistory()
+    var history: AssistantHistory { display.shown.history }
+    /// Whether the pointer is over its window, which then stays as it is, unless Settings says otherwise.
+    @ObservationIgnored var isBeingRead = false {
+        didSet { if isBeingRead != oldValue { refresh() } }
+    }
     /// The agents answering now, and what went wrong with each the last time, until one of its answers comes.
     private(set) var working: Set<AssistantTier> = []
     /// The model each agent runs, by its full name, once it has said.
@@ -61,7 +73,7 @@ final class Assistant {
         didSet {
             guard isShown != oldValue else { return }
             onShownChange?(isShown)
-            if isShown { askAll() }
+            if isShown { askAll() } else { isBeingRead = false }
         }
     }
     @ObservationIgnored var onShownChange: ((Bool) -> Void)?
@@ -87,6 +99,8 @@ final class Assistant {
     @ObservationIgnored private var finding: Task<Void, Never>?
     /// The careful agent's last answer, until the flash one is told it.
     @ObservationIgnored private var carefulReading: AssistantAdvice?
+    /// Shows what waits to, once its hold ends.
+    @ObservationIgnored private var refreshing: Task<Void, Never>?
 
     /// Follows the recording, transcribed in `language`: from its start, until it stops.
     func follow(_ state: AppModel.State, language: String) {
@@ -103,9 +117,7 @@ final class Assistant {
         self.language = language
         lines = []
         live = []
-        advice = AssistantAdvice()
-        adviceTier = nil
-        history = AssistantHistory()
+        display = AssistantDisplay()
         configuration = .current
         guard configuration.isOn else { return }
         start()
@@ -123,6 +135,7 @@ final class Assistant {
     /// over, keeping what it heard of the recording.
     func settingsChanged(isRecording: Bool) {
         let changed = Configuration.current
+        refresh()
         guard changed != configuration else { return }
         configuration = changed
         guard changed.isOn, isRecording else { return end() }
@@ -144,7 +157,7 @@ final class Assistant {
             self.language = language
             lines = []
             live = []
-            history = AssistantHistory()
+            display.forgetHistory()
             for runner in runners.values { runner.startOver() }
             working = []
         default:
@@ -155,7 +168,9 @@ final class Assistant {
 
     private func start() {
         isRunning = true
-        runners = Dictionary(uniqueKeysWithValues: AssistantTier.allCases.map { ($0, Runner(tier: $0)) })
+        runners = Dictionary(
+            uniqueKeysWithValues: AssistantTier.allCases.map { ($0, Runner(tier: $0, pace: configuration.pace)) }
+        )
         find(configuration.agent)
     }
 
@@ -225,7 +240,8 @@ final class Assistant {
                     for: tier,
                     topic: configuration.topicPrompt,
                     replies: configuration.repliesPrompt,
-                    language: language
+                    language: language,
+                    keepsTopic: configuration.keepsTopic
                 ),
                 executable: executable,
                 budget: runner.budget
@@ -233,12 +249,14 @@ final class Assistant {
         runner.session = session
         let fresh = !session.remembers
         let careful = tier == .flash ? carefulReading : nil
-        guard let message = runner.feed.next(lines: lines, live: live, careful: careful, fresh: fresh) else { return }
+        let topic = tier == .careful && configuration.keepsTopic ? display.latest.advice.recap : nil
+        guard let message = runner.feed.next(lines: lines, live: live, careful: careful, topic: topic, fresh: fresh)
+        else { return }
         if careful != nil { carefulReading = nil }
         runner.lastAsked = Date()
         working.insert(tier)
         session.ask(message, fresh: fresh, timeout: runner.timeout) { [weak self] text in
-            self?.show(Self.reading(text, by: tier), from: tier)
+            self?.hear(partial: Self.reading(text, by: tier), from: tier)
         } done: { [weak self, weak runner] result in
             if let self, let runner { answered(result, by: runner) }
         }
@@ -251,11 +269,26 @@ final class Assistant {
         return reading
     }
 
-    /// An answer as it is written: what it has so far shows in place of what was there.
-    private func show(_ partial: AssistantAdvice, from tier: AssistantTier) {
-        guard !partial.isEmpty else { return }
-        advice = advice.updated(by: partial)
-        adviceTier = tier
+    /// An answer as it is written: what it has so far shows in place of what was there, if Settings says to show answers
+    /// as they are written.
+    private func hear(partial: AssistantAdvice, from tier: AssistantTier) {
+        guard AppSettings.assistantShowsAnswersAsWritten else { return }
+        display.hear(partial: partial, from: tier)
+        refresh()
+    }
+
+    /// Shows what its agents said last, unless what shows is held: for a while after each answer, as Settings says, and
+    /// while it is being read. Once a hold ends, shows what waited.
+    private func refresh() {
+        let isRead = isBeingRead && AppSettings.assistantHoldsWhileRead
+        let hold = TimeInterval(AppSettings.assistantHoldSeconds)
+        guard let next = display.refresh(at: Date(), isBeingRead: isRead, hold: hold), refreshing == nil else { return }
+        refreshing = Task { [weak self] in
+            try? await Task.sleep(for: .seconds(max(0, next.timeIntervalSinceNow)))
+            guard let self, !Task.isCancelled else { return }
+            refreshing = nil
+            refresh()
+        }
     }
 
     private func answered(_ result: Result<String, AgentSession.Failure>, by runner: Runner) {
@@ -271,12 +304,9 @@ final class Assistant {
             } else {
                 runner.failures = 0
                 problems[tier] = nil
-                advice = advice.completed(by: reading)
-                adviceTier = tier
-                if tier == .careful {
-                    carefulReading = reading
-                    history.add(reading.recap, at: Date())
-                }
+                display.hear(answer: reading, from: tier, at: Date())
+                refresh()
+                if tier == .careful { carefulReading = reading }
             }
         case .failure(let failure):
             failed(runner, failure.message)
@@ -303,9 +333,10 @@ private final class Runner {
     var failures = 0
     private var wakeUp: Task<Void, Never>?
 
-    init(tier: AssistantTier) {
+    /// The flash agent hears the words still being said if `pace` says to suggest replies as they come in.
+    init(tier: AssistantTier, pace: AssistantPace) {
         self.tier = tier
-        feed = AssistantFeed(window: tier == .flash ? 6_000 : 60_000, hearsLiveText: tier == .flash)
+        feed = AssistantFeed(window: tier == .flash ? 6_000 : 60_000, hearsLiveText: tier == .flash && pace == .words)
     }
 
     /// How long after a turn starts the next may: a second for the flash agent, as it answers in about half of one,

@@ -178,6 +178,17 @@ struct AssistantFeedTests {
         #expect(told2 == "Since then:\n[00:00:07] Them: The numbers are in.")
     }
 
+    @Test func givesTheCarefulAgentTheTopicItGaveLast() {
+        var feed = AssistantFeed(window: 1_000, hearsLiveText: false)
+
+        let told = feed.next(lines: lines, live: [], careful: nil, topic: "Kickoff", fresh: true)
+        let more = lines + [TranscriptLine(parsing: "[00:00:07] Them: Next.", heardOn: .them)]
+        let toldWithout = feed.next(lines: more, live: [], careful: nil, topic: "", fresh: false)
+
+        #expect(told?.hasSuffix("\n\nThe topic as last given: Kickoff") == true)
+        #expect(toldWithout == "Since then:\n[00:00:07] Them: Next.")
+    }
+
     @Test func tellsTheWordsStillBeingSaidOnlyIfItHearsThem() {
         let live = TranscriptLine.parsing(liveText: "Them: And the next")
         var flash = AssistantFeed(window: 1_000, hearsLiveText: true)
@@ -451,10 +462,17 @@ struct HeldHeightTests {
 
 struct AssistantPromptTests {
     @Test func tellsTheAgentsTheLanguageOfTheCallToAnswerIn() {
-        let system = AssistantPrompt.system(for: .careful, topic: "T", replies: "R", language: "es-MX")
+        let system = AssistantPrompt.system(
+            for: .careful,
+            topic: "T",
+            replies: "R",
+            language: "es-MX",
+            keepsTopic: true
+        )
+        let unknown = AssistantPrompt.system(for: .flash, topic: "", replies: "", language: "xx-YY", keepsTopic: true)
 
         #expect(system.contains("The call is in Spanish (Mexico). Write your answer in Spanish (Mexico)"))
-        #expect(AssistantPrompt.system(for: .flash, topic: "", replies: "", language: "xx-YY").contains("in xx-YY."))
+        #expect(unknown.contains("in xx-YY."))
     }
 
     @Test func asksOnlyTheCarefulAgentForTheTopic() {
@@ -462,13 +480,15 @@ struct AssistantPromptTests {
             for: .careful,
             topic: "The agenda item.",
             replies: "Short ones.",
-            language: "en"
+            language: "en",
+            keepsTopic: false
         )
         let flash = AssistantPrompt.system(
             for: .flash,
             topic: "The agenda item.",
             replies: "Short ones.",
-            language: "en"
+            language: "en",
+            keepsTopic: false
         )
 
         #expect(careful.contains("RECAP: the topic\nREPLY: a reply"))
@@ -477,6 +497,17 @@ struct AssistantPromptTests {
         #expect(!flash.contains("RECAP"))
         #expect(!flash.contains("The agenda item."))
         #expect(flash.contains("The replies: Short ones."))
+    }
+
+    @Test func tellsTheCarefulAgentToKeepTheTopicOnlyIfSettingsSaySo() {
+        let keeps = AssistantPrompt.system(for: .careful, topic: "T", replies: "R", language: "en", keepsTopic: true)
+        let changes = AssistantPrompt.system(for: .careful, topic: "T", replies: "R", language: "en", keepsTopic: false)
+        let flash = AssistantPrompt.system(for: .flash, topic: "T", replies: "R", language: "en", keepsTopic: true)
+
+        #expect(keeps.contains("give the topic again word for word"))
+        #expect(!changes.contains("word for word"))
+        #expect(!flash.contains("word for word"))
+        #expect(!AssistantPrompt.defaultTopic.contains("word for word"))
     }
 
     @Test func writesALineAsTheAgentsReadIt() {

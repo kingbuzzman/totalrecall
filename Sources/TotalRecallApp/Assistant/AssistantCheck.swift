@@ -1,9 +1,9 @@
 import AppSupport
 import Foundation
 
-/// Tries the agent and the models Settings › Assistant names, a turn each, as a call would: whether each answers, in
-/// the form the window reads, how fast, and which model it really is, such as claude-opus-5-5 for opus; or what went
-/// wrong, such as a model the agent does not know.
+/// Tries the agent and the models Settings › Assistant names, a turn each, as a call would, as each is set there:
+/// whether each answers, in the form the window reads, how fast, and which model it really is, such as claude-opus-5-5
+/// for opus; or what went wrong, such as a model the agent does not know.
 @MainActor
 enum AssistantCheck {
     struct Outcome: Identifiable {
@@ -21,8 +21,8 @@ enum AssistantCheck {
     /// A line of a call, to be answered.
     private static let sample = "The call so far:\n[00:00:01] Them: Can you hear me all right? Shall we start?"
 
-    /// Both agents, side by side.
-    static func run() async -> [Outcome] {
+    /// The agents of `tiers`, side by side.
+    static func run(_ tiers: Set<AssistantTier>) async -> [Outcome] {
         let configuration = Assistant.Configuration.current
         let agent = configuration.agent
         let found = await withCheckedContinuation { continuation in
@@ -32,11 +32,14 @@ enum AssistantCheck {
         }
         guard case .success(let executable) = found else {
             guard case .failure(let failure) = found else { return [] }
-            return AssistantTier.allCases.map { Outcome(tier: $0, result: .failure(failure)) }
+            return tiers.map { Outcome(tier: $0, result: .failure(failure)) }
         }
-        async let flash = check(.flash, configuration, executable)
-        async let careful = check(.careful, configuration, executable)
-        return await [flash, careful]
+        return await withTaskGroup(of: Outcome.self) { group in
+            for tier in tiers { group.addTask { await check(tier, configuration, executable) } }
+            var outcomes: [Outcome] = []
+            for await outcome in group { outcomes.append(outcome) }
+            return outcomes
+        }
     }
 
     private static func check(
@@ -53,7 +56,8 @@ enum AssistantCheck {
                 for: tier,
                 topic: configuration.topicPrompt,
                 replies: configuration.repliesPrompt,
-                language: AppSettings.language ?? "en-US"
+                language: AppSettings.language ?? "en-US",
+                keepsTopic: configuration.keepsTopic
             ),
             executable: executable,
             budget: .max

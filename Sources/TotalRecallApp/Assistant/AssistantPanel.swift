@@ -28,9 +28,10 @@ final class AssistantPanel {
         let content = HoverHostingView(rootView: AnyView(AssistantView(mover: mover).environment(assistant)))
         panel = FloatingPanel(content: content)
         mover.window = panel
-        content.onHover = { [weak self] in
+        content.onHover = { [weak self, weak assistant] in
             self?.isHovered = $0
             self?.fade()
+            assistant?.isBeingRead = $0
         }
         panel.onKeyChange = { [weak self] in self?.fade() }
         assistant.onShownChange = { [weak self] in self?.show($0) }
@@ -209,6 +210,12 @@ private struct AssistantView: View {
             HStack(spacing: 6) {
                 heading("Topic")
                 Spacer()
+                if assistant.display.hasNewer {
+                    Image(systemName: "circle.fill")
+                        .font(.system(size: 5))
+                        .foregroundStyle(.tint)
+                        .help("Newer suggestions wait while you read these, as Settings › Assistant says")
+                }
                 agentStatus(.flash, symbol: "bolt.fill", name: "Flash")
                 agentStatus(.careful, symbol: "checkmark.seal.fill", name: "Careful")
                 Button {
@@ -271,7 +278,7 @@ private struct AssistantView: View {
         )
     }
 
-    /// What the call is about, and what you could say next.
+    /// What the call is about, and what you could say next, which fade into what comes next.
     private var advice: some View {
         VStack(alignment: .leading, spacing: 8) {
             Text(assistant.advice.recap.isEmpty ? "Listening…" : assistant.advice.recap)
@@ -288,6 +295,7 @@ private struct AssistantView: View {
                 .font(.system(size: 12))
             }
         }
+        .animation(.easeInOut(duration: 0.25), value: assistant.advice)
     }
 
     /// What the call has been about, latest first, each with the time it was.

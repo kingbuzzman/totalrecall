@@ -107,10 +107,13 @@ need icalbuddy.
   Instructions says what the topic and the replies are to be, to fine-tune them. It runs Claude Code (`claude`) or
   Cursor (`cursor-agent`), signed in as you, with two models, `claude-haiku-5-5` and `claude-sonnet-5-5` unless changed,
   each given by its full name, such as `claude-opus-5-5`, which is that version and no other (a family alone, such as
-  `opus`, means its latest version, which can change); **Check** tries them and says which version each is, or why it
-  failed: a flash one that suggests replies within a second as the words come in, and a careful one that rereads the
-  whole call every 20 seconds, says what it's about (the subject being worked through, kept until the call moves on),
-  and corrects the replies. The agents run as processes of their own, off the app's main thread: one that fails or hangs
+  `opus`, means its latest version, which can change), each tried once as you leave its field, or pick one, to say
+  which version it is, or why it failed: a flash one that suggests replies within a second of someone finishing a sentence, and a careful one that
+  rereads the whole call every 20 seconds, says what it's about (the subject being worked through, in the same words
+  until the call moves on), and corrects the replies. So that it can be read, each answer shows whole and stays at
+  least 10 seconds, and nothing changes while the pointer is over it; a dot says a newer one waits. Settings ›
+  Assistant › Updates changes each of these, down to replies as the words come in, written out as they come. The
+  agents run as processes of their own, off the app's main thread: one that fails or hangs
   is stopped and tried again, and says why in the window; the recording never waits for it.
 - A notification says when a recording starts and when it's saved. Click the "saved" one to show the file in Finder.
   Some have buttons, under Options: **Record Now** and **Skip** on a meeting about to start, **Stop Recording** on a

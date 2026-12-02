@@ -140,15 +140,18 @@ struct MicrophoneCaptureTests {
 
     // MARK: A microphone silenced by another app's voice processing
 
-    /// One second at a steady level: -86 dB is silenced, -40 dB speech.
+    /// One second at a steady level: -86 dB is silenced; -66 dB, speech turned down by another app, as Google Meet
+    /// does, or a quiet room; -40 dB, speech; -26 dB, speech close to the microphone.
     private let silencedSecond = [Float](repeating: 0.00005, count: LoudnessWindow.length)
+    private let turnedDownSecond = [Float](repeating: 0.0005, count: LoudnessWindow.length)
     private let speechSecond = [Float](repeating: 0.01, count: LoudnessWindow.length)
+    private let loudSpeechSecond = [Float](repeating: 0.05, count: LoudnessWindow.length)
 
     /// Starts a capture whose mic stayed silenced long enough to try voice processing, and starts the trial.
     private func captureTryingVoiceProcessing() throws -> MicrophoneCapture {
         let capture = makeCapture()
         try capture.start()
-        for _ in 0..<MicrophoneCapture.deadSecondsBeforeTrial { devices.sessions[0].deliver(silencedSecond) }
+        for _ in 0..<MicrophoneCapture.quietSeconds { devices.sessions[0].deliver(silencedSecond) }
         try capture.tryVoiceProcessing()
         return capture
     }
@@ -159,22 +162,48 @@ struct MicrophoneCaptureTests {
         #expect(devices.sessions.map(\.usesVoiceProcessing) == [false, true])
     }
 
-    @Test func leavesAMicThatHearsAQuietRoomAlone() throws {
+    @Test func leavesAMicThatHearsSpeechAlone() throws {
         let capture = makeCapture()
         try capture.start()
-        let quietRoomSecond = [Float](repeating: 0.0006, count: LoudnessWindow.length)  // -65 dB
-        for _ in 0..<10 { devices.sessions[0].deliver(quietRoomSecond) }
+        // Someone speaking now and then, or the call coming back from the speakers, between quiet seconds.
+        for second in 0..<(3 * MicrophoneCapture.quietSeconds) {
+            devices.sessions[0].deliver(second.isMultiple(of: 8) ? speechSecond : turnedDownSecond)
+        }
 
         try capture.tryVoiceProcessing()
 
         #expect(devices.sessions.count == 1)
     }
 
+    @Test func triesAMicTurnedDownByAnotherAppEvenWithSomeoneSpeakingIntoIt() throws {
+        let capture = makeCapture()
+        try capture.start()
+        for second in 0..<MicrophoneCapture.quietSeconds {
+            devices.sessions[0].deliver(second.isMultiple(of: 3) ? turnedDownSecond : silencedSecond)
+        }
+
+        try capture.tryVoiceProcessing()
+
+        #expect(devices.sessions.map(\.usesVoiceProcessing) == [false, true])
+    }
+
+    @Test func letsOneLouderSecondByAsTheMicStaysQuiet() throws {
+        let capture = makeCapture()
+        try capture.start()
+        for second in 0..<MicrophoneCapture.quietSeconds {
+            devices.sessions[0].deliver(second == 7 ? speechSecond : silencedSecond)
+        }
+
+        try capture.tryVoiceProcessing()
+
+        #expect(devices.sessions.count == 2)
+    }
+
     @Test func triesVoiceProcessingOnlyWhereItCanBeUsed() throws {
         devices.canUseVoiceProcessing = false
         let capture = makeCapture()
         try capture.start()
-        for _ in 0..<10 { devices.sessions[0].deliver(silencedSecond) }
+        for _ in 0..<MicrophoneCapture.quietSeconds { devices.sessions[0].deliver(silencedSecond) }
 
         try capture.tryVoiceProcessing()
 
@@ -196,18 +225,44 @@ struct MicrophoneCaptureTests {
         #expect(plain.isStopped)
     }
 
-    @Test func givesUpVoiceProcessingWhenTheMicComesBack() throws {
+    @Test func takesOverATurnedDownMicTheFirstTimeSomeoneSpeaksDuringTheTrial() throws {
         let capture = try captureTryingVoiceProcessing()
         let (plain, voiceProcessing) = (devices.sessions[0], devices.sessions[1])
 
-        plain.deliver(speechSecond)
-        voiceProcessing.deliver(speechSecond)
+        // Quiet at first; then speech, which the turned-down mic gets 40 dB down, does not end the trial.
+        for _ in 0..<3 {
+            plain.deliver(silencedSecond)
+            voiceProcessing.deliver(silencedSecond)
+        }
+        plain.deliver(turnedDownSecond)
+        voiceProcessing.deliver(loudSpeechSecond)
+
+        #expect(capture.takeVoiceProcessingTakeover()?.id == macMic.id)
+    }
+
+    @Test func keepsAMicThatHearsAsMuchAsVoiceProcessing() throws {
+        let capture = try captureTryingVoiceProcessing()
+        let (plain, voiceProcessing) = (devices.sessions[0], devices.sessions[1])
+
+        for _ in 0..<MicrophoneCapture.trialSeconds {
+            plain.deliver(speechSecond)
+            voiceProcessing.deliver(loudSpeechSecond)
+        }
         _ = capture.finishSwitch()
 
         #expect(voiceProcessing.isStopped)
         #expect(!plain.isStopped)
         #expect(capture.takeVoiceProcessingTakeover() == nil)
         #expect(received.sessions.allSatisfy { $0 == 1 })
+    }
+
+    @Test func doesNotTakeOverOnVoiceProcessingThatHearsNoSpeech() throws {
+        let capture = try captureTryingVoiceProcessing()
+        let voiceProcessing = devices.sessions[1]
+
+        for _ in 0..<MicrophoneCapture.trialSeconds { voiceProcessing.deliver(turnedDownSecond) }
+
+        #expect(capture.takeVoiceProcessingTakeover() == nil)
     }
 
     @Test func givesUpVoiceProcessingThatHearsNothingMore() throws {
@@ -225,10 +280,17 @@ struct MicrophoneCaptureTests {
         let capture = try captureTryingVoiceProcessing()
         for _ in 0..<MicrophoneCapture.trialSeconds { devices.sessions[1].deliver(silencedSecond) }
 
-        for _ in 0..<MicrophoneCapture.deadSecondsBeforeTrial { devices.sessions[0].deliver(silencedSecond) }
+        for _ in 0..<MicrophoneCapture.quietSeconds { devices.sessions[0].deliver(silencedSecond) }
         try capture.tryVoiceProcessing()
 
         #expect(devices.sessions.count == 2)
+    }
+
+    @Test func waitsLongerAfterEachTrialThatGaveUp() {
+        #expect(
+            (1...6).map(MicrophoneCapture.waitBetweenTrials(afterFailures:)) == [30, 60, 120, 240, 300, 300]
+        )
+        #expect(MicrophoneCapture.waitBetweenTrials(afterFailures: 0) == 30)
     }
 
     @Test func restartsAMicOnVoiceProcessingThroughIt() throws {
@@ -265,7 +327,7 @@ struct MicrophoneCaptureTests {
         devices.voiceProcessingFailure = MessageError("voice processing is unavailable")
         let capture = makeCapture()
         try capture.start()
-        for _ in 0..<MicrophoneCapture.deadSecondsBeforeTrial { devices.sessions[0].deliver(silencedSecond) }
+        for _ in 0..<MicrophoneCapture.quietSeconds { devices.sessions[0].deliver(silencedSecond) }
 
         #expect(throws: MessageError.self) { try capture.tryVoiceProcessing() }
         #expect(devices.sessions.count == 1)
@@ -306,7 +368,7 @@ struct MicrophoneCaptureTests {
         try capture.useVoiceProcessing(false)
         devices.sessions[2].deliver([0.3])
 
-        for _ in 0..<10 { devices.sessions[2].deliver(silencedSecond) }
+        for _ in 0..<MicrophoneCapture.quietSeconds { devices.sessions[2].deliver(silencedSecond) }
         try capture.tryVoiceProcessing()
 
         #expect(devices.sessions.count == 3)

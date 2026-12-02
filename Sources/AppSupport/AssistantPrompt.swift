@@ -5,8 +5,7 @@ package enum AssistantPrompt {
     /// What the topic is to say, unless changed in Settings › Assistant.
     package static let defaultTopic = """
         What the call is on: the subject, question or decision being worked through, and where it stands, in at most \
-        20 words. The call's subject, not its last sentence: weigh the whole call, keep the topic word for word while \
-        the subject stays the same, and change it only once the call has moved on to another.
+        20 words. The call's subject, not its last sentence: weigh the whole call.
         """
 
     /// What the replies are to say, unless changed in Settings › Assistant.
@@ -18,8 +17,15 @@ package enum AssistantPrompt {
 
     /// How `tier` is to answer, always in the form `AssistantAdvice` reads, in the call's `language`, such as es-MX:
     /// `topic` and `replies` say what goes in each, as set in Settings. Only the careful agent says what the call is
-    /// about, from all of it; the flash one only suggests replies, as the words come in.
-    package static func system(for tier: AssistantTier, topic: String, replies: String, language: String) -> String {
+    /// about, from all of it, and, if it `keepsTopic`, in the same words until the subject changes; the flash one only
+    /// suggests replies, as the words come in.
+    package static func system(
+        for tier: AssistantTier,
+        topic: String,
+        replies: String,
+        language: String,
+        keepsTopic: Bool
+    ) -> String {
         let name = Locale(identifier: "en_US").localizedString(forIdentifier: language) ?? language
         let form =
             switch tier {
@@ -35,7 +41,7 @@ package enum AssistantPrompt {
                 """
             case .careful:
                 """
-                The topic: \(topic)
+                The topic: \(topic)\(keepsTopic ? "\n" + keepTopic : "")
                 A quicker reading suggests replies as the words come in; yours replace them.
                 """
             }
@@ -52,13 +58,21 @@ package enum AssistantPrompt {
             """
     }
 
+    /// What the careful agent is told, to keep the topic from changing as it rereads the call.
+    private static let keepTopic = """
+        While the call's subject stays the same, give the topic again word for word, as it was last given; change it \
+        only once the call has moved on to another.
+        """
+
     /// The next turn: `lines` of the transcript, the whole of the call or what came since the last turn, as `fresh`
-    /// says; the words still being said; and the careful reading, for the quick one.
+    /// says; the words still being said; the careful reading, for the quick one; and the topic it gave last, for the
+    /// careful one to keep.
     package static func turn(
         fresh: Bool,
         lines: some Collection<TranscriptLine>,
         live: [TranscriptLine],
-        careful: AssistantAdvice?
+        careful: AssistantAdvice?,
+        topic: String? = nil
     ) -> String {
         var parts: [String] = []
         if !lines.isEmpty {
@@ -69,6 +83,9 @@ package enum AssistantPrompt {
         }
         if let careful, !careful.isEmpty {
             parts.append("A careful reading of the call just now:\n" + careful.text)
+        }
+        if let topic, !topic.isEmpty {
+            parts.append("The topic as last given: \(topic)")
         }
         return parts.joined(separator: "\n\n")
     }

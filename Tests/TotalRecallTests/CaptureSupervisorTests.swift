@@ -48,7 +48,7 @@ struct CaptureSupervisorTests {
 
     @Test func announcesAMicRecordedThroughVoiceProcessing() throws {
         let silenced = [Float](repeating: 0.00005, count: LoudnessWindow.length)
-        for _ in 0..<MicrophoneCapture.deadSecondsBeforeTrial { devices.sessions[0].deliver(silenced) }
+        for _ in 0..<MicrophoneCapture.quietSeconds { devices.sessions[0].deliver(silenced) }
 
         supervisor.supervise()
         devices.sessions[1].deliver([Float](repeating: 0.01, count: LoudnessWindow.length))
@@ -65,7 +65,7 @@ struct CaptureSupervisorTests {
     @Test func announcesVoiceProcessingThatFailsToStart() {
         devices.voiceProcessingFailure = MessageError("voice processing is unavailable")
         let silenced = [Float](repeating: 0.00005, count: LoudnessWindow.length)
-        for _ in 0..<MicrophoneCapture.deadSecondsBeforeTrial { devices.sessions[0].deliver(silenced) }
+        for _ in 0..<MicrophoneCapture.quietSeconds { devices.sessions[0].deliver(silenced) }
 
         supervisor.supervise()
 
