@@ -73,8 +73,10 @@ enum AssistantCheck {
         switch result {
         case .success(let answer):
             guard !AssistantAdvice(parsing: answer).replies.isEmpty else {
-                let start = answer.trimmingCharacters(in: .whitespacesAndNewlines).prefix(80)
-                return Outcome(tier: tier, result: .failure(AgentSession.Failure("answered in another form: \(start)")))
+                return Outcome(
+                    tier: tier,
+                    result: .failure(AgentSession.Failure(AssistantAdvice.inAnotherForm(answer)))
+                )
             }
             let named = session.resolvedModel ?? model ?? "the agent's default"
             return Outcome(tier: tier, result: .success(Answer(model: named, seconds: Date().timeIntervalSince(start))))

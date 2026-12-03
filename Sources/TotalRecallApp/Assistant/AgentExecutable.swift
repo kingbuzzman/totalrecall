@@ -1,3 +1,4 @@
+import AppSupport
 import Foundation
 
 /// Finds an agent's command as the user's shell would: on the PATH their login shell sets up, which an app opened from
@@ -20,8 +21,7 @@ enum AgentExecutable {
 
     /// Where `command` is; waits for the login shell, up to a few seconds, so not on the main thread.
     static func find(_ command: String) -> Result<Found, AgentSession.Failure> {
-        var seen = Set<String>()
-        let folders = ((loginShellPath() ?? []) + usualFolders).filter { !$0.isEmpty && seen.insert($0).inserted }
+        let folders = AgentSearchPath.folders(shell: loginShellPath(), usual: usualFolders)
         let fileManager = FileManager.default
         guard let folder = folders.first(where: { fileManager.isExecutableFile(atPath: "\($0)/\(command)") }) else {
             return .failure(
@@ -52,7 +52,6 @@ enum AgentExecutable {
             return nil
         }
         let text = String(decoding: output.fileHandleForReading.readDataToEndOfFile(), as: UTF8.self)
-        guard let line = text.split(separator: "\n").last(where: { $0.hasPrefix(marker) }) else { return nil }
-        return line.dropFirst(marker.count).split(separator: ":").map(String.init)
+        return AgentSearchPath.folders(inShellOutput: text, after: marker)
     }
 }

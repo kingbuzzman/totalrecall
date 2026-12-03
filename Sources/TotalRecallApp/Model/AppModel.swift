@@ -79,7 +79,7 @@ final class AppModel {
     private var boundariesPassed = 0
     /// Since when the Mac has been awake for its user, and the meetings it was opened in the middle of, each asked
     /// about once: see `startDueMeeting()`.
-    @ObservationIgnored private(set) var wakefulness = Wakefulness()
+    @ObservationIgnored var wakefulness = Wakefulness()
     var askedMeetings: Set<ScheduledMeeting> = []
     private var observers: [any NSObjectProtocol] = []
     /// Played with each warning, as `record-meetings` does: one of macOS's own sounds, softly.
@@ -105,10 +105,7 @@ final class AppModel {
         }
         RunLoop.main.add(clock, forMode: .common)
         self.clock = clock
-        // A Mac that slept through a meeting's start records it on waking; the calendar may have changed meanwhile.
-        observe(NSWorkspace.didWakeNotification, on: NSWorkspace.shared.notificationCenter) { model, _ in
-            model.readCalendar()
-        }
+        observeWakes()
         // On opening the menu, the elapsed time as of now, not of when it was last open.
         for (name, opens) in [(NSMenu.didBeginTrackingNotification, true), (NSMenu.didEndTrackingNotification, false)] {
             observe(name, queue: nil) { model, notification in
@@ -128,7 +125,7 @@ final class AppModel {
 
     /// Calls `handle` with the model and the notification whenever `center` posts `name`, on `queue`, for as long as
     /// the model is around.
-    private func observe(
+    func observe(
         _ name: Notification.Name,
         on center: NotificationCenter = .default,
         queue: OperationQueue? = .main,
@@ -365,7 +362,6 @@ extension AppModel {
     /// asks about it (`startDueMeeting()`). Reads the calendar again every minute.
     private func tick() {
         now = Date()
-        wakefulness.look(now: now, uptime: ProcessInfo.processInfo.systemUptime, isAwake: aDisplayIsAwake())
         if now.timeIntervalSince(lastCalendarRead) >= 60 { return readCalendar() }
         updateElapsed()
         let boundaries = todaysMeetings.reduce(0) { $0 + ($1.start <= now ? 1 : 0) + ($1.end <= now ? 1 : 0) }

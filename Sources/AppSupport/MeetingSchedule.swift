@@ -44,6 +44,28 @@ package enum MeetingSchedule {
         meetings.first { !done.contains($0) && $0.end > now }
     }
 
+    /// What to do about the next meeting (`next(in:excluding:now:)`) at `now`.
+    package enum Due: Equatable, Sendable {
+        /// It started while the Mac was awake for its user: record it.
+        case record(ScheduledMeeting)
+        /// The Mac was opened in the middle of it: ask whether to record it.
+        case ask(ScheduledMeeting)
+    }
+
+    /// What to do about the next meeting now: nothing before it starts, nor while the Mac is not awake for its user;
+    /// once it is, record it if it was when the meeting started, and ask about it if not.
+    package static func due(
+        in meetings: [ScheduledMeeting],
+        excluding done: Set<ScheduledMeeting>,
+        now: Date,
+        wakefulness: Wakefulness
+    ) -> Due? {
+        guard wakefulness.isAwake, let next = next(in: meetings, excluding: done, now: now), next.start <= now else {
+            return nil
+        }
+        return wakefulness.sawStart(of: next) ? .record(next) : .ask(next)
+    }
+
     /// The meetings to warn of now: those starting within `lead`, not yet started, and not in `excluding`. One already
     /// less than `lead` away when the app starts still gets its warning. None when `lead` is 0.
     package static func warningsDue(

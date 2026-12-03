@@ -101,7 +101,11 @@ struct EchoGraph: View {
             var line = Path()
             line.move(to: CGPoint(x: 0, y: y))
             line.addLine(to: CGPoint(x: size.width, y: y))
-            context.stroke(line, with: .color(.secondary.opacity(0.22)), style: StrokeStyle(lineWidth: 0.5, dash: [3, 3]))
+            context.stroke(
+                line,
+                with: .color(.secondary.opacity(0.22)),
+                style: StrokeStyle(lineWidth: 0.5, dash: [3, 3])
+            )
             context.draw(
                 Text("\(Int(level)) dB").font(.system(size: 9, weight: .medium)).foregroundStyle(.tertiary),
                 at: CGPoint(x: 6, y: y - 2),

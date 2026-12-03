@@ -17,6 +17,15 @@ extension TranscriptLine {
         return "[\(time)] " + (speaker.isEmpty ? "" : "\(speaker): ") + text
     }
 
+    /// A line of a transcript's text file, opened to change who said it: on your side if it is "You"'s, one of
+    /// `yours`, the names of whoever is remembered as you, or someone not remembered on your microphone ("Mic A"); on
+    /// the others' otherwise.
+    package init(opening written: String, yours: Set<String>) {
+        let line = TranscriptLine(parsing: written)
+        let isYours = line.speaker == "You" || yours.contains(line.speaker) || line.speaker.hasPrefix("Mic ")
+        self.init(time: line.time, speaker: line.speaker, text: line.text, heardOn: isYours ? .you : .them)
+    }
+
     /// The same line, said by `speaker`, on the same side.
     package func said(by speaker: String) -> TranscriptLine {
         TranscriptLine(time: time, speaker: speaker, text: text, heardOn: side == .unknown ? nil : side)
@@ -33,6 +42,26 @@ extension TranscriptLine {
             let start = time + 0.5
             return (start, min(next ?? .infinity, start + max(1.5, words * 0.4 + 1)))
         }
+    }
+}
+
+/// A transcript's text file, written again with who said its lines changed, only if it still says what was read from
+/// it.
+package enum TranscriptFile {
+    /// A text file's lines, without the newline each ends with.
+    package static func lines(of text: String) -> [String] {
+        var lines = text.split(separator: "\n", omittingEmptySubsequences: false).map(String.init)
+        if lines.last?.isEmpty == true { lines.removeLast() }
+        return lines
+    }
+
+    /// Writes `lines` into `file`, in place of `read`, what was read from it; returns false, and leaves it alone, if it
+    /// says something else by now, as when another app changed it.
+    package static func rewrite(_ file: URL, from read: [TranscriptLine], to lines: [TranscriptLine]) throws -> Bool {
+        let onDisk = Self.lines(of: try String(contentsOf: file, encoding: .utf8))
+        guard onDisk == read.map(\.written) else { return false }
+        try Data(lines.map { $0.written + "\n" }.joined().utf8).write(to: file, options: .atomic)
+        return true
     }
 }
 

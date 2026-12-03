@@ -41,8 +41,12 @@
   it with a visible "People… ⌘P" menu item, or confirm it works.
 
 - **Dead code:** `ClipCutter.swift` and `ClipCutterTests.swift`, unused since clips come from the segmentation model;
-  delete them. And the echo canceller's warm-up on audio from before the recording (`EchoCanceller.warmUp`,
-  `Recorder.pendingWarmUp`) no longer runs, as recording starts the moment the captures do. Remove it.
+  delete them (`git rm`).
+
+- **Echo canceller warm-up** (`EchoCanceller.warmUp`, `Recorder.pendingWarmUp`, `SpeexStage.warmUpNoiseSuppressor`):
+  it still runs, on the few milliseconds the captures deliver before `startRecording()`, looping those frames for 2 s
+  to teach the noise suppressor the hiss. Without it, `SpeexStage` says, every recording starts with about 2 s of hiss
+  fading out. Listen to the first seconds of a recording with and without it before removing it.
 
 - **People saved before today** count their prints at 1.5 s each (a print is 5 s now, so the People window overstates
   how long they were heard), keep separate voices from earlier merges until merged again, and have clips without

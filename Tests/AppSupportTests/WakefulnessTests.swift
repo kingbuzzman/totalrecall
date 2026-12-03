@@ -9,46 +9,63 @@ struct WakefulnessTests {
     private let origin = Date(timeIntervalSinceReferenceDate: 800_000_000)
 
     @Test func seesTheStartOfAMeetingUnderwayWhenTheAppStarts() {
-        var wakefulness = Wakefulness()
-        wakefulness.look(now: at(600), uptime: 100, isAwake: true)
+        let wakefulness = Wakefulness()
 
+        #expect(wakefulness.isAwake)
         #expect(wakefulness.sawStart(of: meeting(at: 0)))
-    }
-
-    @Test func seesTheStartOfAMeetingWhileAwake() {
-        var wakefulness = Wakefulness()
-        wakefulness.look(now: at(0), uptime: 100, isAwake: true)
-        wakefulness.look(now: at(60), uptime: 160, isAwake: true)
-
-        #expect(wakefulness.sawStart(of: meeting(at: 30)))
     }
 
     @Test func missesTheStartOfAMeetingWhileTheMacSlept() {
         var wakefulness = Wakefulness()
-        wakefulness.look(now: at(0), uptime: 100, isAwake: true)
-        // Two hours on the clock, one second of uptime: it slept in between.
-        wakefulness.look(now: at(7_200), uptime: 101, isAwake: true)
+        wakefulness.note(.displaysSlept, at: at(0))
+        wakefulness.note(.macSlept, at: at(1))
+        #expect(!wakefulness.isAwake)
+        wakefulness.note(.macWoke, at: at(7_200))
+        wakefulness.note(.displaysWoke, at: at(7_201))
 
+        #expect(wakefulness.awakeSince == at(7_201))
         #expect(!wakefulness.sawStart(of: meeting(at: 3_600)))
-        #expect(wakefulness.sawStart(of: meeting(at: 7_200)))
+        #expect(wakefulness.sawStart(of: meeting(at: 7_300)))
     }
 
-    @Test func missesTheStartOfAMeetingWhileNoDisplayWasAwake() {
+    @Test func missesTheStartOfAMeetingWhileTheDisplaysSlept() {
         var wakefulness = Wakefulness()
-        wakefulness.look(now: at(0), uptime: 100, isAwake: true)
-        wakefulness.look(now: at(1), uptime: 101, isAwake: false)
-        #expect(!wakefulness.isAwake)
-        wakefulness.look(now: at(600), uptime: 700, isAwake: true)
+        wakefulness.note(.displaysSlept, at: at(1))
+        wakefulness.note(.displaysWoke, at: at(600))
 
         #expect(!wakefulness.sawStart(of: meeting(at: 300)))
     }
 
-    @Test func takesALookThatCameLateForNoSleep() {
+    /// A wake the Mac makes to check mail and the like turns no display on: it is still asleep for its user.
+    @Test func isNotAwakeWhileItsDisplaysStayAsleep() {
         var wakefulness = Wakefulness()
-        wakefulness.look(now: at(0), uptime: 100, isAwake: true)
-        wakefulness.look(now: at(30), uptime: 130, isAwake: true)
+        wakefulness.note(.displaysSlept, at: at(0))
+        wakefulness.note(.macSlept, at: at(1))
+        wakefulness.note(.macWoke, at: at(600))
 
-        #expect(wakefulness.sawStart(of: meeting(at: 15)))
+        #expect(!wakefulness.isAwake)
+        #expect(!wakefulness.sawStart(of: meeting(at: 600)))
+    }
+
+    @Test func isAwakeOnceBothAreWhicheverWakesFirst() {
+        var wakefulness = Wakefulness()
+        wakefulness.note(.macSlept, at: at(0))
+        wakefulness.note(.displaysSlept, at: at(0))
+        wakefulness.note(.displaysWoke, at: at(600))
+        #expect(!wakefulness.isAwake)
+        wakefulness.note(.macWoke, at: at(601))
+
+        #expect(wakefulness.awakeSince == at(601))
+    }
+
+    @Test func staysAwakeSinceItWokeThroughTheSameNewsAgain() {
+        var wakefulness = Wakefulness()
+        wakefulness.note(.displaysSlept, at: at(0))
+        wakefulness.note(.displaysWoke, at: at(60))
+        wakefulness.note(.displaysWoke, at: at(120))
+        wakefulness.note(.macWoke, at: at(180))
+
+        #expect(wakefulness.awakeSince == at(60))
     }
 
     private func at(_ seconds: TimeInterval) -> Date {

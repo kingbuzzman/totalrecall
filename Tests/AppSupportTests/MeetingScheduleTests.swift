@@ -74,6 +74,57 @@ struct MeetingScheduleTests {
         #expect(MeetingSchedule.next(in: meetings, excluding: [retro], now: at(11, 0)) == nil)
     }
 
+    @Test func recordsAMeetingOnceItStartsWhileTheMacIsAwake() {
+        let standup = meeting("Standup", at(10, 0), at(10, 30))
+
+        #expect(MeetingSchedule.due(in: [standup], excluding: [], now: at(9, 59), wakefulness: Wakefulness()) == nil)
+        #expect(
+            MeetingSchedule.due(in: [standup], excluding: [], now: at(10, 0), wakefulness: Wakefulness())
+                == .record(standup)
+        )
+    }
+
+    @Test func asksAboutAMeetingTheMacWasOpenedInTheMiddleOf() {
+        let standup = meeting("Standup", at(10, 0), at(10, 30))
+        var wakefulness = Wakefulness()
+        wakefulness.note(.macSlept, at: at(9, 0))
+        #expect(MeetingSchedule.due(in: [standup], excluding: [], now: at(10, 5), wakefulness: wakefulness) == nil)
+
+        wakefulness.note(.macWoke, at: at(10, 10))
+
+        #expect(
+            MeetingSchedule.due(in: [standup], excluding: [], now: at(10, 10), wakefulness: wakefulness)
+                == .ask(standup)
+        )
+    }
+
+    @Test func recordsTheNextMeetingThatStartsAfterTheMacWoke() {
+        let standup = meeting("Standup", at(10, 0), at(10, 30))
+        let planning = meeting("Planning", at(10, 30), at(11, 0))
+        var wakefulness = Wakefulness()
+        wakefulness.note(.displaysSlept, at: at(9, 0))
+        wakefulness.note(.displaysWoke, at: at(10, 10))
+
+        #expect(
+            MeetingSchedule.due(
+                in: [standup, planning],
+                excluding: [standup],
+                now: at(10, 30),
+                wakefulness: wakefulness
+            )
+                == .record(planning)
+        )
+    }
+
+    @Test func leavesAloneAMeetingDoneOrOver() {
+        let standup = meeting("Standup", at(10, 0), at(10, 30))
+
+        #expect(
+            MeetingSchedule.due(in: [standup], excluding: [standup], now: at(10, 5), wakefulness: Wakefulness()) == nil
+        )
+        #expect(MeetingSchedule.due(in: [standup], excluding: [], now: at(10, 30), wakefulness: Wakefulness()) == nil)
+    }
+
     @Test func warnsOncePerMeetingWithinTheLeadEvenWhenStartedLate() {
         let standup = meeting("Standup", at(10, 0), at(10, 30))
         let retro = meeting("Retro", at(14, 0), at(15, 0))
@@ -137,7 +188,6 @@ struct MeetingScheduleTests {
         ScheduledMeeting(title: title, start: start, end: end, calendar: "work")
     }
 
-    /// 2026-11-`day` (16, a Monday of ISO week 47, unless given) at `hour`:`minute` UTC.
     @Test func startsAMeetingAddedFromTheMenuOnTheMinute() {
         let meeting = ScheduledMeeting.startingNow(
             "Sync",
@@ -171,6 +221,7 @@ struct MeetingScheduleTests {
         #expect((stopped.title, stopped.start, stopped.calendarID) == ("Sync", at(10, 7), "w"))
     }
 
+    /// 2026-11-`day` (16, a Monday of ISO week 47, unless given) at `hour`:`minute` UTC.
     private func at(_ hour: Int, _ minute: Int, day: Int = 16) -> Date {
         var calendar = Calendar(identifier: .gregorian)
         calendar.timeZone = Self.utc

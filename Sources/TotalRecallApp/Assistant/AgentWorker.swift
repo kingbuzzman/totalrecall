@@ -33,18 +33,11 @@ final class AgentWorker: @unchecked Sendable {
     private var writing: DispatchQueue?
     /// Counts the processes started, so that the news of one gone is not taken for the next one's.
     private var generation = 0
-    /// The turn under way, and its answer so far; the output not yet read, up to the end of a line; the end of what
-    /// it printed on its standard error; and whether its output, and the process, are over.
+    /// The turn under way; what the process wrote, made sense of; and whether its output, and the process, are over.
     private var turn: Int?
-    private var reader = AgentTurnReader()
-    private var reportedModel: String?
-    private var pending = Data()
-    private var errorOutput = ""
+    private var output: AgentOutput
     private var outputEnded = false
     private var exitStatus: Int32?
-
-    /// The most output, in bytes, without a line break: past it, the agent is taken to have gone wrong.
-    private static let longestLine = 4 << 20
 
     /// Where the agents run: a folder of their own, with nothing in it.
     private static let workspace: URL = {
@@ -67,6 +60,7 @@ final class AgentWorker: @unchecked Sendable {
         self.system = system
         self.executable = executable
         self.report = report
+        output = AgentOutput(command: agent.command)
     }
 
     /// A process still running once its session is gone would end once it reads the end of its input anyway.
@@ -82,7 +76,7 @@ final class AgentWorker: @unchecked Sendable {
                 return report(.failed(turn, "\(agent.command) had stopped"))
             }
             self.turn = turn
-            reader = AgentTurnReader()
+            output.startTurn()
             if !continuing {
                 stopProcess()
                 do {
@@ -110,9 +104,7 @@ final class AgentWorker: @unchecked Sendable {
 
     private func start(with message: String) throws {
         generation += 1
-        reportedModel = nil
-        pending = Data()
-        errorOutput = ""
+        output = AgentOutput(command: agent.command)
         outputEnded = false
         exitStatus = nil
         let generation = self.generation
@@ -127,9 +119,9 @@ final class AgentWorker: @unchecked Sendable {
         )
         process.currentDirectoryURL = Self.workspace
         process.environment = environment
-        let output = Pipe()
+        let standardOutput = Pipe()
         let errors = Pipe()
-        process.standardOutput = output
+        process.standardOutput = standardOutput
         process.standardError = errors
         if agent.keepsSession {
             let inputPipe = Pipe()
@@ -147,7 +139,7 @@ final class AgentWorker: @unchecked Sendable {
         }
         try process.run()
         self.process = process
-        drain(output.fileHandleForReading) { [weak self] in self?.read($0, generation: generation) }
+        drain(standardOutput.fileHandleForReading) { [weak self] in self?.read($0, generation: generation) }
         drain(errors.fileHandleForReading) { [weak self] in self?.readErrors($0, generation: generation) }
         log.info(
             "assistant: started \(self.agent.command, privacy: .public) for the \(String(describing: self.tier), privacy: .public) agent, pid \(process.processIdentifier, privacy: .public)"
@@ -206,35 +198,22 @@ final class AgentWorker: @unchecked Sendable {
             outputEnded = true
             return endIfGone()
         }
-        pending.append(data)
-        while let newline = pending.firstIndex(of: UInt8(ascii: "\n")) {
-            let line = String(decoding: pending[pending.startIndex..<newline], as: UTF8.self)
-            pending.removeSubrange(pending.startIndex...newline)
-            guard let turn else { continue }
-            if reader.read(line) { report(.text(turn, reader.text)) }
-            if let model = reader.model, model != reportedModel {
-                reportedModel = model
-                report(.model(model))
-            }
-            switch reader.ending {
+        for event in output.read(data, inTurn: turn != nil) {
+            guard let turn else { break }
+            switch event {
+            case .text(let text): report(.text(turn, text))
+            case .model(let model): report(.model(model))
             case .answered(let answer):
                 self.turn = nil
                 report(.answered(turn, answer))
-            case .failed(let reason):
-                // It may be at fault, as when its session is over-long: the next turn starts it afresh.
-                fail(turn, reason)
-            case nil:
-                break
+            case .failed(let reason): fail(turn, reason)
             }
-        }
-        if pending.count > Self.longestLine, let turn {
-            fail(turn, "\(agent.command) wrote more than \(Self.longestLine >> 20) MB without a line break")
         }
     }
 
     private func readErrors(_ data: Data, generation: Int) {
         guard generation == self.generation, !data.isEmpty else { return }
-        errorOutput = String((errorOutput + String(decoding: data, as: UTF8.self)).suffix(2000))
+        output.readErrors(data)
     }
 
     private func exited(_ status: Int32, generation: Int) {
@@ -252,9 +231,7 @@ final class AgentWorker: @unchecked Sendable {
         report(.exited)
         guard let turn else { return }
         self.turn = nil
-        let said = errorOutput.split(whereSeparator: \.isNewline).last.map(String.init) ?? reader.otherOutput.last
-        let reason = said?.trimmingCharacters(in: .whitespaces) ?? "it gave no answer"
-        report(.failed(turn, "\(agent.command) stopped (exit status \(status)): \(reason)"))
+        report(.failed(turn, output.stopped(status: status)))
     }
 
     private func fail(_ turn: Int, _ reason: String) {

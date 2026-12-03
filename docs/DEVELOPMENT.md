@@ -65,9 +65,9 @@ rerouting, and nothing to reconfigure.
   `<name>.encoding.<ext>`, on a queue of its own, with AVFoundation or, for `.mp3`, an ffmpeg fed on its stdin. So on
   Ctrl-C saving only finishes that file and renames it. If converting fails, or falls more than 2 minutes behind,
   the partial recording is converted instead, as before. `.caf` needs no conversion.
-- **Start of recording.** Recording starts once the microphone is actually on and totalrecall has heard a second of the
-  room, so that its noise suppression starts out tuned to the background. The counter starts at that moment and the
-  file covers exactly the time it shows.
+- **Start of recording.** Recording starts the moment the captures run, not after the microphone's first sound: a
+  capture that delivers later, as AirPods do while they switch, starts with silence. The noise suppression goes on
+  learning the room as it records. The counter starts at that moment and the file covers exactly the time it shows.
 - **System audio permission.** Apple offers no public way to check or request it (without it, recordings silently get
   no system audio), so `totalrecall` uses macOS's undocumented TCC functions for it; see
   `Sources/TotalRecall/Devices/SystemAudioPermission.swift`. If a macOS update removes them, `totalrecall` records
@@ -85,7 +85,7 @@ each with a small command-line target on top, so the menu bar app runs both in i
 | `Transcribe/` | The transcriber library: `CommandLine/` (arguments and the tool), `Transcription/` (what the tool and the app share: audio sources, one recognizer per speaker, the echo filter, the transcript printer), and `Speakers/` (telling people apart by voice, and the database of those remembered) |
 | `TranscribeCommand/` | `transcribe`'s entry point |
 | `TotalRecallApp/` | The menu bar app: `Model/` (`AppModel`, notifications, today's meetings from Calendar.app through EventKit, and `RecordingEngine`, which records and transcribes as `record-meetings` pipes the tools, but streaming through a pipe in the same process), `Menu/`, `Transcript/`, `Settings/` and `Windows/` |
-| `AppSupport/` | What the app decides without a user interface, so it can be tested, as `record-meetings` decides it: which events are meetings, which to record next and when to warn of them (`MeetingSchedule`), the folders recordings go in, and the formats it offers |
+| `AppSupport/` | What the app decides without a user interface, so it can be tested, as `record-meetings` decides it: which events are meetings, which to record next, whether to ask first, and when to warn of them (`MeetingSchedule`, `Wakefulness`), the folders recordings go in, the formats it offers, changing who said a transcript's lines (`VoiceSearch`, `TranscriptFile`), and the assistant's turns: how often each agent is asked, what it remembers, and what it writes (`AgentPacing`, `AgentMemory`, `AgentOutput`) |
 | `Shared/` | The WAV stream format between `totalrecall` and `transcribe -`, the input both tools feed their audio converters through, the error type, stop signals, and the version |
 | `CSpeexDSP/` | The module map through which `totalrecall` uses speexdsp |
 

@@ -1,3 +1,5 @@
+import Foundation
+
 /// What the assistant shows: what the call is about right now, and what you could say next. Read from an agent's answer,
 /// whole or as far as it has come.
 package struct AssistantAdvice: Equatable, Sendable {
@@ -27,6 +29,18 @@ package struct AssistantAdvice: Equatable, Sendable {
                 replies.append(value)
             }
         }
+    }
+
+    /// Read from `answer` (`init(parsing:)`), as `tier`'s agent says it: what the call is about only from the careful
+    /// one, which reads all of it.
+    package init(parsing answer: String, by tier: AssistantTier) {
+        self.init(parsing: answer)
+        if tier == .flash { recap = "" }
+    }
+
+    /// What went wrong with an answer that says none of it: "answered in another form: " and how it starts.
+    package static func inAnotherForm(_ answer: String) -> String {
+        "answered in another form: \(answer.trimmingCharacters(in: .whitespacesAndNewlines).prefix(80))"
     }
 
     package var isEmpty: Bool { recap.isEmpty && replies.isEmpty }

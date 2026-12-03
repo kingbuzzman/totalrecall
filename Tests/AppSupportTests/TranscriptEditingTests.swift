@@ -90,6 +90,40 @@ struct TranscriptEditingTests {
         #expect(SpeakerChoices.rememberedNumber(label) == number)
     }
 
+    @Test(arguments: [
+        ("[00:00:01] You: Hi.", TranscriptLine.Side.you), ("[00:00:02] Ada: Hi.", .you),
+        ("[00:00:03] Mic A: Hi.", .you),
+        ("[00:00:04] Them 3: Hi.", .them), ("[00:00:05] Bo: Hi.", .them), ("Notes", .unknown),
+    ])
+    func opensALineOnYourSideIfItIsYoursOrOnYourMicrophone(written: String, side: TranscriptLine.Side) {
+        let line = TranscriptLine(opening: written, yours: ["Ada"])
+
+        #expect(line.side == side)
+        #expect(line.written == written)
+    }
+
+    @Test(arguments: [("a\nb\n", ["a", "b"]), ("a\nb", ["a", "b"]), ("a\n\nb\n", ["a", "", "b"]), ("", [])])
+    func readsAFilesLinesWithoutTheirNewlines(text: String, lines: [String]) {
+        #expect(TranscriptFile.lines(of: text) == lines)
+    }
+
+    @Test func rewritesAFileOnlyIfItStillSaysWhatWasRead() throws {
+        let folder = FileManager.default.temporaryDirectory.appending(path: "transcript-editing-\(UUID())")
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        let file = folder.appending(path: "transcript.txt")
+        try Data("[00:00:01] Them 2: Hi.\n[00:00:02] You: Hello.\n".utf8).write(to: file)
+        let read = TranscriptFile.lines(of: try String(contentsOf: file, encoding: .utf8)).map {
+            TranscriptLine(parsing: $0)
+        }
+        let changed = [read[0].said(by: "Ada"), read[1]]
+
+        #expect(try TranscriptFile.rewrite(file, from: read, to: changed))
+        #expect(try String(contentsOf: file, encoding: .utf8) == "[00:00:01] Ada: Hi.\n[00:00:02] You: Hello.\n")
+        // What was read no longer is what it says: another change, as from another app, is left alone.
+        #expect(try !TranscriptFile.rewrite(file, from: read, to: [read[0].said(by: "Bo"), read[1]]))
+        #expect(try String(contentsOf: file, encoding: .utf8) == "[00:00:01] Ada: Hi.\n[00:00:02] You: Hello.\n")
+    }
+
     @Test func findsTheRecordingBesideATranscript() throws {
         let folder = FileManager.default.temporaryDirectory.appending(path: "transcript-editing-\(UUID())")
         try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)

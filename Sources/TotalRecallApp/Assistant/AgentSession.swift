@@ -27,8 +27,6 @@ final class AgentSession {
     /// What it is told first: how to answer (see `AssistantPrompt`).
     private let system: String
     private let executable: AgentExecutable.Found
-    /// How many characters a session hears, asked and answered, before the next turn starts another.
-    private let budget: Int
     private let log = Log.app
     private lazy var worker = AgentWorker(
         agent: agent,
@@ -43,9 +41,8 @@ final class AgentSession {
 
     /// The model it runs, by its full name, once it has said: claude-haiku-5-5 for haiku.
     private(set) var resolvedModel: String?
-    /// Whether its process is running, as last heard, and how much it has heard since it started.
-    private var isAlive = false
-    private var heard = 0
+    /// What it remembers of the turns before: whether its process is running, as last heard, and how much it has heard.
+    private var memory: AgentMemory
     /// Counts the turns, so that news of one that ended is not taken for the next one's.
     private var turnNumber = 0
     private var turn: Turn?
@@ -70,11 +67,11 @@ final class AgentSession {
         self.model = model
         self.system = system
         self.executable = executable
-        self.budget = budget
+        memory = AgentMemory(keepsSession: agent.keepsSession, budget: budget)
     }
 
     /// Whether it remembers the turns before, so that the next needs only what is new.
-    var remembers: Bool { agent.keepsSession && isAlive && heard < budget }
+    var remembers: Bool { memory.remembers }
 
     /// Whether a turn is under way.
     var isBusy: Bool { turn != nil }
@@ -89,9 +86,7 @@ final class AgentSession {
         done: @escaping @MainActor (Result<String, Failure>) -> Void
     ) {
         guard turn == nil else { return done(.failure(Failure("a turn is already under way"))) }
-        let continues = agent.keepsSession && !fresh && isAlive
-        heard = (continues ? heard : 0) + message.count
-        isAlive = true
+        let continues = memory.ask(message, fresh: fresh)
         turnNumber += 1
         let number = turnNumber
         let deadline = Task { [weak self] in
@@ -107,7 +102,7 @@ final class AgentSession {
     func stop() {
         turn?.deadline.cancel()
         turn = nil
-        isAlive = false
+        memory.ended()
         worker.stop()
     }
 
@@ -116,21 +111,21 @@ final class AgentSession {
         case .text(let number, let text):
             if let turn, turn.number == number { turn.onText(text) }
         case .answered(let number, let answer):
-            heard += answer.count
+            memory.heard(answer: answer)
             end(number, .success(answer))
         case .failed(let number, let reason):
-            isAlive = false
+            memory.ended()
             end(number, .failure(Failure(reason)))
         case .model(let model):
             resolvedModel = model
         case .exited:
-            isAlive = false
+            memory.ended()
         }
     }
 
     private func timedOut(_ number: Int, after timeout: Duration) {
         guard turn?.number == number else { return }
-        isAlive = false
+        memory.ended()
         worker.stop()
         end(number, .failure(Failure("\(agent.command) took longer than \(timeout.components.seconds) seconds")))
     }

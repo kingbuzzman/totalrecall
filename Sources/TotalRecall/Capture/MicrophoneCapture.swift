@@ -139,7 +139,7 @@ final class MicrophoneCapture {
         let session: any MicrophoneCaptureSession
         do {
             session = try startSession(of: target, id: sessionID, voiceProcessing: staysOnVoiceProcessing)
-        } catch where staysOnVoiceProcessing {
+        } catch  where staysOnVoiceProcessing {
             session = try startSession(of: target, id: sessionID, voiceProcessing: false)
         }
         lock.withLock {

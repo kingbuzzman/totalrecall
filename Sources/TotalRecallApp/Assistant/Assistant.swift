@@ -223,8 +223,8 @@ final class Assistant {
         guard isRunning, isShown, let executable, runner.session?.isBusy != true,
             runner.feed.hasNews(lines: lines, live: live)
         else { return }
-        let wait = runner.lastAsked.addingTimeInterval(runner.gap).timeIntervalSinceNow
-        guard wait <= 0 else {
+        let wait = runner.pacing.wait(at: Date())
+        guard wait == 0 else {
             return runner.wake(after: wait) { [weak self, weak runner] in
                 if let self, let runner { ask(runner) }
             }
@@ -244,7 +244,7 @@ final class Assistant {
                     keepsTopic: configuration.keepsTopic
                 ),
                 executable: executable,
-                budget: runner.budget
+                budget: runner.pacing.budget
             )
         runner.session = session
         let fresh = !session.remembers
@@ -253,20 +253,13 @@ final class Assistant {
         guard let message = runner.feed.next(lines: lines, live: live, careful: careful, topic: topic, fresh: fresh)
         else { return }
         if careful != nil { carefulReading = nil }
-        runner.lastAsked = Date()
+        runner.pacing.asked(at: Date())
         working.insert(tier)
-        session.ask(message, fresh: fresh, timeout: runner.timeout) { [weak self] text in
-            self?.hear(partial: Self.reading(text, by: tier), from: tier)
+        session.ask(message, fresh: fresh, timeout: runner.pacing.timeout) { [weak self] text in
+            self?.hear(partial: AssistantAdvice(parsing: text, by: tier), from: tier)
         } done: { [weak self, weak runner] result in
             if let self, let runner { answered(result, by: runner) }
         }
-    }
-
-    /// What `tier`'s answer says: what the call is about only from the careful agent, which reads all of it.
-    private static func reading(_ answer: String, by tier: AssistantTier) -> AssistantAdvice {
-        var reading = AssistantAdvice(parsing: answer)
-        if tier == .flash { reading.recap = "" }
-        return reading
     }
 
     /// An answer as it is written: what it has so far shows in place of what was there, if Settings says to show answers
@@ -297,12 +290,11 @@ final class Assistant {
         if let model = runner.session?.resolvedModel { models[tier] = model }
         switch result {
         case .success(let answer):
-            let reading = Self.reading(answer, by: tier)
+            let reading = AssistantAdvice(parsing: answer, by: tier)
             if reading.isEmpty {
-                let start = answer.trimmingCharacters(in: .whitespacesAndNewlines).prefix(80)
-                failed(runner, "\(configuration.agent.command) answered in another form: \(start)")
+                failed(runner, "\(configuration.agent.command) \(AssistantAdvice.inAnotherForm(answer))")
             } else {
-                runner.failures = 0
+                runner.pacing.answered()
                 problems[tier] = nil
                 display.hear(answer: reading, from: tier, at: Date())
                 refresh()
@@ -316,42 +308,27 @@ final class Assistant {
 
     /// The agent is started afresh, and told the call again, once it may be asked again.
     private func failed(_ runner: Runner, _ problem: String) {
-        runner.failures += 1
+        runner.pacing.failed()
         problems[runner.tier] = problem
         runner.startOver()
     }
 }
 
-/// One of the assistant's agents, what it has been told, and when it may be asked next.
+/// One of the assistant's agents, what it has been told, and when it may be asked next (`AgentPacing`).
 @MainActor
 private final class Runner {
     let tier: AssistantTier
+    var pacing: AgentPacing
     var feed: AssistantFeed
     var session: AgentSession?
-    var lastAsked = Date.distantPast
-    /// How many of its turns in a row went wrong.
-    var failures = 0
     private var wakeUp: Task<Void, Never>?
 
     /// The flash agent hears the words still being said if `pace` says to suggest replies as they come in.
     init(tier: AssistantTier, pace: AssistantPace) {
         self.tier = tier
-        feed = AssistantFeed(window: tier == .flash ? 6_000 : 60_000, hearsLiveText: tier == .flash && pace == .words)
+        pacing = AgentPacing(tier: tier)
+        feed = pacing.feed(pace: pace)
     }
-
-    /// How long after a turn starts the next may: a second for the flash agent, as it answers in about half of one,
-    /// 20 for the careful one; and, after a turn went wrong, a wait twice as long each time, up to 30 seconds more.
-    var gap: TimeInterval {
-        let backoff = failures == 0 ? 0 : min(30, pow(2, Double(failures - 1)))
-        return (tier == .flash ? 1 : 20) + backoff
-    }
-
-    /// How long a turn may take, starting the agent included.
-    var timeout: Duration { tier == .flash ? .seconds(30) : .seconds(120) }
-
-    /// How much a session hears before it is started afresh, given the latest of the call: the longer it is, the
-    /// slower each turn.
-    var budget: Int { tier == .flash ? 60_000 : 300_000 }
 
     /// Calls `action` in `seconds`, unless it is already to be called.
     func wake(after seconds: TimeInterval, _ action: @escaping @MainActor () -> Void) {
