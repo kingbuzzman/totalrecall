@@ -166,6 +166,46 @@ struct EchoFilterTests {
         #expect(passed.texts == ["Sorry, I have to step out."])
     }
 
+    /// The speakers heard clearly on your microphone, 20 dB down: too short to tell by the share of their words, but
+    /// every word theirs, and quieter.
+    @Test func leavesOutAShortLineOfTheirWordsHeardQuieterThanThem() {
+        let filter = filter(yours: 0.0015, theirs: 0.015)
+        filter.theirs(line(.them, 3, 4.5, "Happy to be here."))
+
+        filter.update(line(.you, 3.05, 4.55, "Happy to be here."))
+        filter.theyHaveFinished()
+
+        #expect(passed.texts.isEmpty)
+    }
+
+    @Test func keepsAShortLineOfTheirWordsYouSaidAsLoudAsThem() {
+        let filter = filter(yours: 0.01, theirs: 0.015)
+        filter.theirs(line(.them, 3, 4.5, "Happy to be here."))
+
+        filter.update(line(.you, 4, 5, "Happy to be here."))
+        filter.theyHaveFinished()
+
+        #expect(passed.texts == ["Happy to be here."])
+    }
+
+    @Test func keepsAShortQuietLineOfWordsNotAllTheirs() {
+        let filter = filter(yours: 0.0015, theirs: 0.015)
+        filter.theirs(line(.them, 3, 4.5, "Happy to be here."))
+
+        filter.update(line(.you, 4, 5, "Happy to help."))
+        filter.theyHaveFinished()
+
+        #expect(passed.texts == ["Happy to help."])
+    }
+
+    /// A filter whose microphone and system audio were at steady levels, `yours` and `theirs`, for 10 s.
+    private func filter(yours: Float, theirs: Float) -> EchoFilter {
+        let levels = ChannelLevels(sampleRate: 1_000)
+        levels.add([[Float](repeating: yours, count: 10_000), [Float](repeating: theirs, count: 10_000)])
+        let passed = passed
+        return EchoFilter(levels: levels, pass: { passed.append($0) })
+    }
+
     @Test func keepsYourQuietLinesWhileTheSystemAudioIsSilent() {
         let levels = ChannelLevels(sampleRate: 1_000)
         levels.add([[Float](repeating: 0.0005, count: 10_000), [Float](repeating: 0, count: 10_000)])

@@ -23,6 +23,10 @@ final class EchoFilter: @unchecked Sendable {
     /// A line of yours at least this much quieter than the system audio at the time, in dB, while it has sound, is
     /// the speakers: they come through 25 to 35 dB down, and someone talking into the microphone about as loud as it.
     static let leakBelow: Float = 25
+    /// A line of yours too short to tell by the share of their words in it is an echo if every word of it was said on
+    /// the system audio around it, and it was at least this much quieter, in dB: the speakers, rather than you answering
+    /// in their words, about as loud as they are. Heard clearly, the speakers' "Happy to be here" is a line of yours too.
+    static let shortEchoBelow: Float = 10
     static let silence: Float = -60
 
     private let pass: (TranscriptUpdate) -> Void
@@ -157,7 +161,7 @@ final class EchoFilter: @unchecked Sendable {
     /// been heard so far: far quieter than them, or mostly words they have just said or are saying. Only for what is
     /// shown live: hiding a line of yours that is not an echo only shows it later, once it is settled.
     private func looksLikeEcho(_ text: String, from start: Double, to end: Double?) -> Bool {
-        if isFarQuieterThanThem(from: start, to: end) { return true }
+        if isQuieterThanThem(by: Self.leakBelow, from: start, to: end) { return true }
         let words = Self.words(text)
         guard !words.isEmpty else { return false }
         var theirWords = theirWords(from: start, to: end ?? .infinity)
@@ -167,20 +171,25 @@ final class EchoFilter: @unchecked Sendable {
         return Self.mostlyRepeats(words, theirWords)
     }
 
-    /// Whether your microphone was far quieter than the system audio, which had sound, from `start` to `end`, or up to
-    /// now: the speakers coming through.
-    private func isFarQuieterThanThem(from start: Double, to end: Double?) -> Bool {
+    /// Whether your microphone was at least `margin` dB quieter than the system audio, which had sound, from `start` to
+    /// `end`, or up to now: the speakers coming through, far enough below.
+    private func isQuieterThanThem(by margin: Float, from start: Double, to end: Double?) -> Bool {
         guard let levels, let theirs = levels.loudness(of: .them, from: start, to: end), theirs > Self.silence,
             let yours = levels.loudness(of: .you, from: start, to: end)
         else { return false }
-        return yours <= theirs - Self.leakBelow
+        return yours <= theirs - margin
     }
 
     private func isEcho(_ line: TranscriptUpdate) -> Bool {
-        if isFarQuieterThanThem(from: line.start, to: line.end ?? line.start) { return true }
+        let end = line.end ?? line.start
+        if isQuieterThanThem(by: Self.leakBelow, from: line.start, to: end) { return true }
         let words = Self.words(line.text)
-        guard words.count >= Self.fewestWords else { return false }
-        return Self.mostlyRepeats(words, theirWords(from: line.start, to: line.end ?? line.start))
+        let theirs = theirWords(from: line.start, to: end)
+        guard words.count >= Self.fewestWords else {
+            return !words.isEmpty && words.isSubset(of: theirs)
+                && isQuieterThanThem(by: Self.shortEchoBelow, from: line.start, to: end)
+        }
+        return Self.mostlyRepeats(words, theirs)
     }
 
     /// The words of the lines the system audio's recognizer settled on from `start` to `end`, give or take `reach`.

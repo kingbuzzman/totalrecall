@@ -87,6 +87,25 @@ struct VoicePrinterTests {
         #expect(throws: MessageError.self) { try VoiceResampler(sampleRate: 4_000) }
     }
 
+    /// As transcribe feeds it, 100 ms at a time: the same as all at once, not the end of each chunk swapped for the start
+    /// of the next, which made every clip choppy. A steady level would not show it; a voice-like buzz does.
+    @Test func resamplesChunkByChunkAsAllAtOnce() throws {
+        var phase = 0.0
+        let buzz = (0..<144_000).map { index -> Float in
+            phase += 2 * .pi * (150 + 30 * sin(2 * .pi * 0.7 * Double(index) / 48_000)) / 48_000
+            return Float(0.3 * (sin(phase) + 0.5 * sin(2 * phase)))
+        }
+        let chunks = try VoiceResampler(sampleRate: 48_000)
+
+        let chunked = stride(from: 0, to: buzz.count, by: 4_800).flatMap {
+            chunks.resample(Array(buzz[$0..<min($0 + 4_800, buzz.count)]))
+        }
+        let whole = try VoiceResampler(sampleRate: 48_000).resample(buzz)
+
+        #expect(chunked.count > whole.count * 9 / 10)
+        #expect(zip(chunked, whole).allSatisfy { $0 == $1 })
+    }
+
     private func printer() async throws -> VoicePrinter {
         try VoicePrinter(model: await SpeakerModel.load(package: Self.package))
     }

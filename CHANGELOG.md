@@ -24,6 +24,8 @@ Each release's notes on GitHub come from its section here (see `.github/workflow
 - Fixed: identifying speakers could fold you into someone who sounded like you, who then became "You".
 - Fixed: everyone in the room on your microphone was "You"; only you are now, and the others are people of their own (`Mic A`, `Mic B`, … until remembered).
 - `speakers move-clip` gives a clip to who it is, or to someone new.
+- Fixed: the speech recognizer and speaker identification heard the call with a glitch every 100 ms; clips saved since sound choppy.
+- Short lines of the call heard on your mic ("Happy to be here") are left out of yours, as longer ones were.
 
 ### TotalRecall.app
 
