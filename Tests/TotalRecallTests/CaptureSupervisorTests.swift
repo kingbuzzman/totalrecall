@@ -54,6 +54,7 @@ struct CaptureSupervisorTests {
 
         supervisor.supervise()
         devices.sessions[1].deliver([Float](repeating: 0.01, count: LoudnessWindow.length))
+        devices.sessions[0].deliver(silenced)
         supervisor.supervise()
 
         #expect(devices.sessions[1].usesVoiceProcessing)
@@ -61,6 +62,26 @@ struct CaptureSupervisorTests {
             announcements.messages == [
                 "mic \"MacBook Pro Microphone\" silenced by another app; recording it through voice processing"
             ]
+        )
+    }
+
+    @Test func announcesVoiceProcessingThatFailsToRestart() throws {
+        let silenced = [Float](repeating: 0.00005, count: LoudnessWindow.length)
+        for _ in 0..<MicrophoneCapture.quietSeconds { devices.sessions[0].deliver(silenced) }
+        supervisor.supervise()
+        devices.sessions[1].deliver([Float](repeating: 0.01, count: LoudnessWindow.length))
+        devices.sessions[0].deliver(silenced)
+        supervisor.supervise()
+        devices.voiceProcessingFailure = MessageError("voice processing did not start within 10 s")
+
+        devices.sessions[1].changeDevice()
+        supervisor.supervise()
+
+        #expect(devices.sessions.last?.usesVoiceProcessing == false)
+        #expect(
+            announcements.messages.last
+                == "mic \"MacBook Pro Microphone\": voice processing failed to restart (voice processing did not "
+                + "start within 10 s); recording it without, which the app that silenced it may still keep quiet"
         )
     }
 

@@ -106,51 +106,104 @@ extension AppModel {
         log.info("opened the transcript \(url.path, privacy: .public)")
     }
 
-    /// Changes who said the lines at `rows` to `name`, in the window and the file.
-    func changeSpeaker(of rows: IndexSet, to name: String) {
+    /// Changes who said the lines at `rows` to `name`, in the window and the file; false if they couldn't be.
+    @discardableResult
+    func changeSpeaker(of rows: IndexSet, to name: String) -> Bool {
         let name = name.trimmingCharacters(in: .whitespaces)
-        guard canChangeSpeakers, !name.isEmpty else { return }
+        guard canChangeSpeakers, !name.isEmpty else { return false }
         var lines = transcript
         for row in rows where lines.indices.contains(row) && !lines[row].speaker.isEmpty {
             lines[row] = lines[row].said(by: name)
         }
-        write(lines)
+        return write(lines)
     }
 
     /// Changes who said every line of `label` on `side` to `name`. Someone remembered without a name, as "Them 52",
-    /// is named it too.
+    /// is named it too, if those lines sound like them (`nameRemembered`).
     func changeSpeaker(_ label: String, on side: TranscriptLine.Side, to name: String) {
         let name = name.trimmingCharacters(in: .whitespaces)
         guard canChangeSpeakers, !name.isEmpty else { return }
-        let rows = IndexSet(
-            transcript.indices.filter { transcript[$0].speaker == label && transcript[$0].side == side }
-        )
-        changeSpeaker(of: rows, to: name)
-        guard let person = SpeakerChoices.rememberedNumber(label) else { return }
-        do {
-            let database = try SpeakerDatabase(url: AppSettings.speakers)
-            if try database.person(person)?.name == nil { try database.rename(person, to: name) }
-        } catch {
-            lastMessage = "Could not name \(label) \(name): \(error.localizedDescription)"
+        let rows = transcript.indices.filter { transcript[$0].speaker == label && transcript[$0].side == side }
+        guard changeSpeaker(of: IndexSet(rows), to: name), let person = SpeakerChoices.rememberedNumber(label) else {
+            return
         }
+        nameRemembered(person, label: label, lines: rows, on: side, as: name)
     }
 
     /// Writes `lines` as the transcript, in the window and its file, unless the file changed since it was read, as
-    /// when another app edited it: then it is left alone, and the window keeps showing what it had.
-    private func write(_ lines: [TranscriptLine]) {
-        guard let file = shown.file else { return }
+    /// when another app edited it: then it is left alone, and the window keeps showing what it had. False if not
+    /// written.
+    private func write(_ lines: [TranscriptLine]) -> Bool {
+        guard let file = shown.file else { return false }
         do {
             guard try TranscriptFile.rewrite(file, from: transcript, to: lines) else {
                 lastMessage = "\(file.lastPathComponent) changed since it was read: open it again to change it."
-                return
+                return false
             }
             transcript = lines
             lastMessage = ""
+            return true
         } catch {
             lastMessage = "Could not change \(file.lastPathComponent): \(error.localizedDescription)"
             log.error(
                 "could not change \(file.path, privacy: .public): \(error.localizedDescription, privacy: .public)"
             )
+            return false
+        }
+    }
+
+    /// The lines of one remembered speaker a transcript says are theirs that are heard to tell it is them: the
+    /// longest, as many as this.
+    private static let linesToTellBy = 10
+
+    /// Names `person`, whom the transcript calls `label` ("Them 52"), `name`, if they have no name yet and their voice
+    /// is the one in `rows`, on `side`, heard from the recording in the background: a transcript's number may be
+    /// another database's, such as `transcribe`'s, or one since given to someone else (`SpeakerDatabase.sounds`).
+    private func nameRemembered(
+        _ person: Int,
+        label: String,
+        lines rows: [Int],
+        on side: TranscriptLine.Side,
+        as name: String
+    ) {
+        guard let audio = transcriptAudio else {
+            lastMessage =
+                "\(label) in People isn't named \(name): the recording isn't there to tell it's them by voice."
+            return
+        }
+        let longest = rows.sorted { transcript[$0].text.count > transcript[$1].text.count }.prefix(Self.linesToTellBy)
+        let spans = spans(of: Array(longest), on: side == .you ? 0 : 1)
+        Task { [weak self] in
+            // Away from the main thread, which hearing the lines would hold up.
+            let heard = await Task.detached(priority: .userInitiated) { () -> Result<[[Float]?], any Error> in
+                do {
+                    return .success(try await LineVoices.prints(of: spans, in: audio))
+                } catch {
+                    return .failure(error)
+                }
+            }.value
+            self?.nameRemembered(person, label: label, as: name, ifTheirVoiceIsIn: heard)
+        }
+    }
+
+    private func nameRemembered(
+        _ person: Int,
+        label: String,
+        as name: String,
+        ifTheirVoiceIsIn heard: Result<[[Float]?], any Error>
+    ) {
+        do {
+            let database = try SpeakerDatabase(url: AppSettings.speakers)
+            guard try database.person(person)?.name == nil else { return }
+            guard try database.sounds(like: person, prints: try heard.get().compactMap(\.self)) else {
+                lastMessage =
+                    "\(label) in People isn't named \(name): who's \(label) there doesn't sound like these lines."
+                return
+            }
+            try database.rename(person, to: name)
+        } catch {
+            lastMessage = "Could not name \(label) \(name): \(error.localizedDescription)"
+            log.error("could not name \(label, privacy: .public): \(error.localizedDescription, privacy: .public)")
         }
     }
 }

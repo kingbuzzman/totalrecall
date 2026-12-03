@@ -65,6 +65,9 @@ final class SpeakerIdentifier: @unchecked Sendable {
     var finalNames: [Int: String] = [:]
     /// The names given speakers while the call goes on (`name(_:as:)`), by their number then.
     var givenNames: [Int: String] = [:]
+    /// The people speakers were named for once the call is over, who they sound like none of the voices of: each is
+    /// saved as a voice of theirs of its own (`goByNames`).
+    var newVoiceOf: [Int: Int] = [:]
     /// Clips of someone alone speaking, kept as they are heard, for those they turn out to be once the call is over.
     var clips = ClipCollector()
 

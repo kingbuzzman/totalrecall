@@ -11,12 +11,17 @@ extension AppModel {
     func startDueMeeting() {
         guard AppSettings.recordsAutomatically, !isRecording else { return }
         let excluded = recordedMeetings.union(skippedMeetings).union(askedMeetings)
+        guard
+            let due = MeetingSchedule.due(in: todaysMeetings, excluding: excluded, now: now, wakefulness: wakefulness)
+        else { return }
         // The graphics are asked about only now: a wake the Mac makes while asleep can look, for a moment, as if a
         // display woke.
-        guard
-            let due = MeetingSchedule.due(in: todaysMeetings, excluding: excluded, now: now, wakefulness: wakefulness),
-            macHasGraphics()
-        else { return }
+        let graphics = graphicsCheck.hasGraphics(systemCapabilities())
+        if let warning = graphics.warning {
+            log.error("\(warning, privacy: .public)")
+            notifier.post(title: "Can't tell whether the Mac is awake", body: warning)
+        }
+        guard graphics.isOn else { return }
         switch due {
         case .record(let meeting):
             log.info("“\(meeting.title, privacy: .public)” started: recording it")

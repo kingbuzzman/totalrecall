@@ -66,6 +66,12 @@ package enum MeetingSchedule {
         return wakefulness.sawStart(of: next) ? .record(next) : .ask(next)
     }
 
+    /// How long, from `now`, the question about a meeting the Mac was opened in the middle of stays: until the meeting
+    /// is over, so that it waits in Notification Center for whoever missed it, as under a Focus; a minute at least.
+    package static func askingSeconds(about meeting: ScheduledMeeting, now: Date) -> TimeInterval {
+        max(60, meeting.end.timeIntervalSince(now))
+    }
+
     /// The meetings to warn of now: those starting within `lead`, not yet started, and not in `excluding`. One already
     /// less than `lead` away when the app starts still gets its warning. None when `lead` is 0.
     package static func warningsDue(

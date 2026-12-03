@@ -253,19 +253,21 @@ class RecordingFailed(Exception):
 
 def record(totalrecall, transcribe, directory, tick):
     """Records into `directory` until Ctrl-C, calling `tick` every second meanwhile. Never stops the recording itself.
-    Returns True when a second Ctrl-C asks to quit; raises RecordingFailed when totalrecall fails."""
+    Returns True when a second Ctrl-C asks to quit; raises RecordingFailed when totalrecall fails on its own, not once
+    Ctrl-C stopped it, as when it could not save: the meeting is not recorded again then."""
     directory.mkdir(parents=True, exist_ok=True)
     audio, text = free_paths(directory)
     print(f"  {audio}\n  {text}")
     recorder = subprocess.Popen([totalrecall, str(audio), "--stream"], stdout=subprocess.PIPE)
     transcriber = subprocess.Popen([*transcribe, "-", str(text), "--live"], stdin=recorder.stdout)
     recorder.stdout.close()
+    stopped = False
     try:
         while recorder.poll() is None:
             tick()
             time.sleep(1)
     except KeyboardInterrupt:
-        pass  # Ctrl-C reached both tools too, and they stop the same way.
+        stopped = True  # Ctrl-C reached both tools too, and they stop the same way.
     try:
         recorder.wait()
         transcriber.wait()
@@ -274,7 +276,7 @@ def record(totalrecall, transcribe, directory, tick):
         recorder.wait()
         transcriber.wait()
         return True
-    if recorder.returncode != 0:
+    if recorder.returncode != 0 and not stopped:
         raise RecordingFailed(f"totalrecall exited with status {recorder.returncode}")
     return False
 

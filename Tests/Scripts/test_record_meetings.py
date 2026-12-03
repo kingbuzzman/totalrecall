@@ -36,6 +36,19 @@ class RecordTests(unittest.TestCase):
             with self.assertRaises(record_meetings.RecordingFailed):
                 record_meetings.record(str(totalrecall), [str(transcribe)], directory / "meeting", lambda: None)
 
+    def test_does_not_take_a_recording_stopped_with_ctrl_c_for_one_that_failed(self):
+        with tempfile.TemporaryDirectory() as directory:
+            directory = Path(directory)
+            # Stopped before it started recording, or failing to save: it exits with an error all the same.
+            totalrecall = tool(directory, "totalrecall", "sleep 1; echo 'totalrecall: could not save' >&2; exit 1")
+            transcribe = tool(directory, "transcribe", "cat > /dev/null")
+
+            def ctrl_c():
+                raise KeyboardInterrupt
+
+            quits = record_meetings.record(str(totalrecall), [str(transcribe)], directory / "meeting", ctrl_c)
+            self.assertFalse(quits)
+
     def test_returns_once_both_tools_have_finished(self):
         with tempfile.TemporaryDirectory() as directory:
             directory = Path(directory)

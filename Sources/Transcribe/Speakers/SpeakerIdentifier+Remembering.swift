@@ -45,11 +45,10 @@ extension SpeakerIdentifier {
         let counts = turns.printCounts
         var pairs: [(speaker: Int, voice: SpeakerDatabase.Voice, distance: Float)] = []
         for (speaker, center) in turns.centers {
-            let limit = counts[speaker, default: 0] >= Self.settledPrints ? Self.sameVoice : Self.sameVoiceFromFewPrints
             for voice in heardBefore {
-                let distance = voiceDistance(voice.print, center)
-                guard distance < limit, clipCenters[voice.person].map({ voiceDistance($0, center) < limit }) ?? true
-                else { continue }
+                guard let distance = distance(of: center, prints: counts[speaker, default: 0], to: voice) else {
+                    continue
+                }
                 pairs.append((speaker, voice, distance))
             }
         }
@@ -60,6 +59,18 @@ extension SpeakerIdentifier {
             recognized[pair.speaker] = pair.voice
             people.insert(pair.voice.person)
         }
+    }
+
+    /// How far a speaker, heard for `prints` prints that average to `center`, sounds from `voice`, if near enough to be
+    /// taken for it: within `sameVoice` of it, or `sameVoiceFromFewPrints` while the speaker has fewer than
+    /// `settledPrints`, and as near the clips of the person it is, if they have any. Called under the lock.
+    private func distance(of center: [Float], prints: Int, to voice: SpeakerDatabase.Voice) -> Float? {
+        let limit = prints >= Self.settledPrints ? Self.sameVoice : Self.sameVoiceFromFewPrints
+        let distance = voiceDistance(voice.print, center)
+        guard distance < limit, clipCenters[voice.person].map({ voiceDistance($0, center) < limit }) ?? true else {
+            return nil
+        }
+        return distance
     }
 
     /// Names the speaker the transcript calls `label`, as whoever is listening tells who they are while the call goes
@@ -126,9 +137,25 @@ extension SpeakerIdentifier {
         }
     }
 
+    /// Once people heard as two turn out to be one (`SpeakerDatabase.unify`): a speaker saved as someone merged into
+    /// someone else goes by who they were merged into, in turn, as that is who the number they went by is now, and the
+    /// next person added may be given it.
+    func follow(_ merges: [(merged: SpeakerDatabase.Person, into: SpeakerDatabase.Person)]) {
+        lock.withLock {
+            for (merged, kept) in merges {
+                for (speaker, label) in finalNames where label == "\(name) \(merged.id)" {
+                    finalNames[speaker] = kept.name ?? "\(name) \(kept.id)"
+                }
+            }
+        }
+    }
+
     /// The speakers named while the call went on (`named`) are whoever goes by that name, if anyone does: not whoever
-    /// their voice was taken for, if they go by another; nor is anyone else taken for them.
+    /// their voice was taken for, if they go by another; nor is anyone else taken for them. A speaker who sounds like
+    /// none of the voices of whoever goes by the name is saved as a voice of theirs of its own (`newVoiceOf`), rather than
+    /// averaged into one: a wrong name, or two people of one name, must not make one person sound like another.
     private func goByNames(_ named: [Int: String]) {
+        newVoiceOf = [:]
         guard !named.isEmpty else { return }
         var known: [SpeakerDatabase.Voice] = []
         remember { known = try database?.voices() ?? [] }
@@ -141,13 +168,26 @@ extension SpeakerIdentifier {
                 recognized[speaker] = nil
             }
         }
+        let (centers, counts) = (turns.centers, turns.printCounts)
         for (speaker, given) in named where recognized[speaker] == nil {
-            recognized[speaker] = known.first { $0.name == given }
+            let theirs = known.filter { $0.name == given }
+            guard let center = centers[speaker] else { continue }
+            let alike = theirs.compactMap { voice in
+                distance(of: center, prints: counts[speaker, default: 0], to: voice).map { (voice, $0) }
+            }
+            if let nearest = alike.min(by: { $0.1 < $1.1 }) {
+                recognized[speaker] = nearest.0
+            } else if let nearest = theirs.min(by: {
+                voiceDistance($0.print, center) < voiceDistance($1.print, center)
+            }) {
+                newVoiceOf[speaker] = nearest.person
+            }
         }
     }
 
-    /// Brings a speaker's voice in the database up to date with this call's prints, if they were recognized; else
-    /// remembers them as someone new, if they `saidWords` and have `clips`. Keeps their clips, and returns their voice.
+    /// Brings a speaker's voice in the database up to date with this call's prints, if they were recognized, as it is
+    /// now; else remembers them, if they `saidWords` and have `clips`: as a voice of the person they were named for
+    /// (`newVoiceOf`), or as someone new. Keeps their clips, and returns their voice.
     private func save(
         _ speaker: Int,
         center: [Float],
@@ -157,15 +197,17 @@ extension SpeakerIdentifier {
     ) throws -> SpeakerDatabase.Voice? {
         guard let database else { return nil }
         var voice = recognized[speaker]
-        if let known = voice {
-            let weight = Float(min(known.prints, Self.rememberedPrints))
-            let average = zip(known.print, center).map { ($0 * weight + $1 * Float(prints)) / (weight + Float(prints)) }
-            // Merged or forgotten with `transcribe speakers` meanwhile: they are new again.
-            if try !database.update(known.id, print: average, prints: known.prints + prints) { voice = nil }
+        // Merged or forgotten meanwhile: they are new again.
+        if let known = voice,
+            try !database.blend(known.id, with: center, prints: prints, weightAtMost: Self.rememberedPrints)
+        {
+            voice = nil
         }
         if voice == nil {
             guard !clips.isEmpty, saidWords else { return nil }
-            voice = try database.addPerson(print: center, prints: prints)
+            voice =
+                try newVoiceOf[speaker].flatMap { try database.addVoice(to: $0, print: center, prints: prints) }
+                ?? database.addPerson(print: center, prints: prints)
         }
         guard let id = voice?.id else { return nil }
         for clip in clips { try database.addClip(clip.audio, seconds: clip.seconds, print: clip.print, to: id) }

@@ -17,14 +17,14 @@ extension AppModel {
     }
 
     /// "“Standup” is underway", with Record Now and Skip, on opening the Mac in the middle of it, rather than recording
-    /// it: taken away after a minute.
+    /// it: taken away once the meeting is over (`MeetingSchedule.askingSeconds`).
     func announceUnderway(_ meeting: ScheduledMeeting) {
         notifier.post(
             title: "“\(meeting.shortTitle)” is underway",
             body: "It started at \(meeting.start.shortTime), while the Mac was asleep. Record it now?",
             kind: .meeting,
             info: info(of: meeting),
-            removedAfter: 60
+            removedAfter: MeetingSchedule.askingSeconds(about: meeting, now: Date())
         )
     }
 

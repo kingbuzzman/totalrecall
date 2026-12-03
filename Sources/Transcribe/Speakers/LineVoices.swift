@@ -108,7 +108,7 @@ package enum LineVoices {
     /// How many lines of each `split` needs to go by.
     package static let fewestMarked = 2
 
-    private static func average(_ prints: [[Float]]) -> [Float] {
+    static func average(_ prints: [[Float]]) -> [Float] {
         var sum = [Float](repeating: 0, count: prints.first?.count ?? VoicePrinter.printLength)
         for print in prints where print.count == sum.count { vDSP.add(sum, print, result: &sum) }
         return vDSP.divide(sum, Float(max(prints.count, 1)))

@@ -77,6 +77,12 @@ final class CaptureSupervisor {
         do {
             try microphoneCapture.start()
             recorder.resetStallTimer(for: .microphone)
+            if let (device, reason) = microphoneCapture.takeVoiceProcessingFailure() {
+                announce(
+                    "mic \"\(device.name)\": voice processing failed to restart (\(reason)); recording it without, "
+                        + "which the app that silenced it may still keep quiet"
+                )
+            }
         } catch {
             microphoneOutage.restartFailed(error)
         }

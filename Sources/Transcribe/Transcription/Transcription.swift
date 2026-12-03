@@ -61,6 +61,9 @@ func transcribe(
     let identifiers = transcribers.compactMap(\.identifier)
     guard !identifiers.isEmpty, !output.isAbandoned() else { return }
     for identifier in identifiers { identifier.conclude() }
+    // Before the transcript is written again: who turns out to be someone else goes by who they are in it.
+    let merges = voices.tidyUp(report: output.report)
+    for identifier in identifiers { identifier.follow(merges) }
     let text = printer.rewritten { line in
         transcribers.first { $0.speaker == line.speaker }?.identifier?.parts(of: line) ?? [line]
     }
@@ -71,7 +74,6 @@ func transcribe(
             output.onSaveFailure(error)
         }
     }
-    voices.tidyUp(report: output.report)
 }
 
 /// With --identify-speakers, people are told apart by voice: on the right channel, or the one mixed channel, and on
@@ -129,16 +131,19 @@ private struct Voices {
         }
     }
 
-    /// Once the transcript is done: merges those heard as two people who turn out to be one, now that more of them has
-    /// been heard.
-    func tidyUp(report: (String) -> Void) {
+    /// Once the call is over: merges those heard as two people who turn out to be one, now that more of them has been
+    /// heard, and returns who was merged into whom, in turn.
+    func tidyUp(report: (String) -> Void) -> [(merged: SpeakerDatabase.Person, into: SpeakerDatabase.Person)] {
         do {
-            for (merged, kept) in try database?.unify() ?? [] {
+            let merges = try database?.unify() ?? []
+            for (merged, kept) in merges {
                 let name = kept.name.map { " (\($0))" } ?? ""
                 report("speaker \(merged.id) sounds the same as \(kept.id)\(name): merged them")
             }
+            return merges
         } catch {
             warn("cannot merge speakers: \(error.localizedDescription)")
+            return []
         }
     }
 }

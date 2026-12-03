@@ -217,6 +217,53 @@ package final class SpeakerDatabase: @unchecked Sendable {
         }
     }
 
+    /// Adds a voice to `person`, heard before, as they sound now: as when a speaker is named for them who sounds like
+    /// none of their voices, on another microphone, or named so by mistake, which a voice of its own keeps apart. Nil if
+    /// there is no such person.
+    func addVoice(to person: Int, print: [Float], prints: Int) throws -> Voice? {
+        try sqlite.transaction {
+            guard try self.person(person) != nil else { return nil }
+            let id = try addVoice(to: person, createdAt: Date().timeIntervalSince1970)
+            try sqlite.execute(
+                "INSERT INTO voice_prints (voice_id, model, print, prints) VALUES (?, ?, ?, ?)",
+                [.integer(id), .text(model), .floats(print), .integer(prints)]
+            )
+            return try voice(id)
+        }
+    }
+
+    /// Brings a voice up to date with `prints` more prints, whose average is `center`: averaged into its print as it is
+    /// now, weighed by its prints, `weightAtMost` at most, read and written at once, so that a change made meanwhile, as
+    /// from the People window, is built on rather than undone. False if there is no such voice.
+    @discardableResult
+    func blend(_ voice: Int, with center: [Float], prints: Int, weightAtMost cap: Int) throws -> Bool {
+        try sqlite.transaction {
+            guard let current = try self.voice(voice) else { return false }
+            guard current.print.count == center.count else {
+                throw MessageError(
+                    "speaker database: voice \(voice)'s print has \(current.print.count) numbers, not \(center.count)"
+                )
+            }
+            let (weight, added) = (Float(min(current.prints, cap)), Float(prints))
+            let average = zip(current.print, center).map { ($0 * weight + $1 * added) / (weight + added) }
+            try sqlite.execute(
+                "UPDATE voice_prints SET print = ?, prints = ? WHERE voice_id = ? AND model = ?",
+                [.floats(average), .integer(current.prints + prints), .integer(voice), .text(model)]
+            )
+            return true
+        }
+    }
+
+    /// Whether `prints`, of lines a transcript says `person` said, are their voice: within `SpeakerIdentifier.sameVoice`
+    /// of one of theirs, on average. A transcript's number may be another database's, such as `transcribe`'s for one
+    /// `record-meetings` made, or one given to someone else since, as a person merged away leaves theirs to the next
+    /// one added: this tells it is who the transcript means before they are named from it.
+    package func sounds(like person: Int, prints: [[Float]]) throws -> Bool {
+        guard !prints.isEmpty else { return false }
+        let center = LineVoices.average(prints)
+        return try voices(of: person).contains { voiceDistance($0.print, center) < SpeakerIdentifier.sameVoice }
+    }
+
     /// Saves what a voice has come to sound like, as it is heard. False if there is no such voice.
     @discardableResult
     func update(_ voice: Int, print: [Float], prints: Int) throws -> Bool {

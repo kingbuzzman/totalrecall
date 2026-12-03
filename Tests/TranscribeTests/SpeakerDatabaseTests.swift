@@ -278,6 +278,57 @@ struct SpeakerDatabaseTests {
         #expect(try !database.update(added.id, print: [1], prints: 2))
     }
 
+    @Test func blendsACallIntoTheVoiceAsItIsNowNotAsItWasRead() throws {
+        let database = try SpeakerDatabase(url: url)
+        let added = try database.addPerson(print: direction(1), prints: 10)
+        // Changed meanwhile, as from the People window.
+        try database.update(added.id, print: direction(2), prints: 30)
+
+        #expect(try database.blend(added.id, with: direction(1), prints: 10, weightAtMost: 100))
+
+        let voice = try #require(try database.voice(added.id))
+        #expect(voice.prints == 40)
+        #expect(voice.print[1] == 0.25)
+        #expect(voice.print[2] == 0.75)
+    }
+
+    @Test func weighsAVoiceHeardLongAsHeardOnlySoLongAgainstACall() throws {
+        let database = try SpeakerDatabase(url: url)
+        let added = try database.addPerson(print: direction(2), prints: 300)
+
+        try database.blend(added.id, with: direction(1), prints: 100, weightAtMost: 100)
+
+        let voice = try #require(try database.voice(added.id))
+        #expect(voice.prints == 400)
+        #expect(voice.print[1] == 0.5)
+        #expect(voice.print[2] == 0.5)
+        #expect(try !database.blend(added.id + 1, with: direction(1), prints: 1, weightAtMost: 100))
+    }
+
+    @Test func addsAVoiceToSomeoneHeardBefore() throws {
+        let database = try SpeakerDatabase(url: url)
+        let ada = try database.addPerson(print: direction(1), prints: 10)
+
+        let added = try #require(try database.addVoice(to: ada.person, print: direction(5), prints: 4))
+
+        #expect(added.person == ada.person)
+        #expect(try database.voices(of: ada.person).map(\.print) == [direction(1), direction(5)])
+        #expect(try database.people().count == 1)
+        #expect(try database.addVoice(to: ada.person + 1, print: direction(5), prints: 4) == nil)
+    }
+
+    @Test func tellsWhetherLinesSoundLikeThePersonATranscriptNumbers() throws {
+        let database = try SpeakerDatabase(url: url)
+        let ada = try database.addPerson(print: direction(3), prints: 10)
+        _ = try database.addVoice(to: ada.person, print: direction(7), prints: 4)
+
+        #expect(try database.sounds(like: ada.person, prints: [direction(3, 0.4), direction(3, 0.6)]))
+        #expect(try database.sounds(like: ada.person, prints: [direction(7, 0.3)]))
+        #expect(try !database.sounds(like: ada.person, prints: [direction(3, 1.2), direction(3, 1.4)]))
+        #expect(try !database.sounds(like: ada.person, prints: []))
+        #expect(try !database.sounds(like: ada.person + 1, prints: [direction(3)]))
+    }
+
     /// A made-up voice print: direction `axis`, turned `turn` toward the next one.
     private func direction(_ axis: Int, _ turn: Float = 0) -> [Float] {
         var voice = [Float](repeating: 0, count: VoicePrinter.printLength)

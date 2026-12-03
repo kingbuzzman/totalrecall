@@ -91,6 +91,7 @@ struct MeetingScheduleTests {
         #expect(MeetingSchedule.due(in: [standup], excluding: [], now: at(10, 5), wakefulness: wakefulness) == nil)
 
         wakefulness.note(.macWoke, at: at(10, 10))
+        wakefulness.note(.displaysWoke, at: at(10, 10))
 
         #expect(
             MeetingSchedule.due(in: [standup], excluding: [], now: at(10, 10), wakefulness: wakefulness)
@@ -102,7 +103,8 @@ struct MeetingScheduleTests {
         let standup = meeting("Standup", at(10, 0), at(10, 30))
         let planning = meeting("Planning", at(10, 30), at(11, 0))
         var wakefulness = Wakefulness()
-        wakefulness.note(.displaysSlept, at: at(9, 0))
+        wakefulness.note(.macSlept, at: at(9, 0))
+        wakefulness.note(.macWoke, at: at(10, 10))
         wakefulness.note(.displaysWoke, at: at(10, 10))
 
         #expect(
@@ -114,6 +116,37 @@ struct MeetingScheduleTests {
             )
                 == .record(planning)
         )
+    }
+
+    @Test func recordsAMeetingTheMacWasOpenedForAFewMinutesLate() {
+        let standup = meeting("Standup", at(10, 0), at(10, 30))
+        var wakefulness = Wakefulness()
+        wakefulness.note(.macSlept, at: at(9, 0))
+        wakefulness.note(.macWoke, at: at(10, 3))
+        wakefulness.note(.displaysWoke, at: at(10, 3))
+
+        #expect(
+            MeetingSchedule.due(in: [standup], excluding: [], now: at(10, 3), wakefulness: wakefulness)
+                == .record(standup)
+        )
+    }
+
+    @Test func recordsAMeetingThatStartsWhileOnlyTheDisplaysSleep() {
+        let standup = meeting("Standup", at(10, 0), at(10, 30))
+        var wakefulness = Wakefulness()
+        wakefulness.note(.displaysSlept, at: at(9, 50))
+
+        #expect(
+            MeetingSchedule.due(in: [standup], excluding: [], now: at(10, 0), wakefulness: wakefulness)
+                == .record(standup)
+        )
+    }
+
+    @Test func asksAboutAMeetingUntilItIsOverAMinuteAtLeast() {
+        let standup = meeting("Standup", at(10, 0), at(10, 30))
+
+        #expect(MeetingSchedule.askingSeconds(about: standup, now: at(10, 10)) == 20 * 60)
+        #expect(MeetingSchedule.askingSeconds(about: standup, now: at(10, 29) + 30) == 60)
     }
 
     @Test func leavesAloneAMeetingDoneOrOver() {

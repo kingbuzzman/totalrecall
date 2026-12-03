@@ -389,7 +389,7 @@ struct SpeakerIdentifierTests {
         #expect(SpeakerIdentifier.letter(number) == letters)
     }
 
-    private func makeIdentifier(
+    func makeIdentifier(
         isYours: Bool = false,
         sampleRate: Double = rate,
         segmenter: any SpeakerSegmenting = StandInSegmenter(),
@@ -410,12 +410,12 @@ struct SpeakerIdentifierTests {
     }
 
     /// Audio of made-up voice `number` at a steady level of its own; 0 is silence.
-    private func voice(_ number: Int, seconds: Double, rate: Double = rate) -> [Float] {
+    func voice(_ number: Int, seconds: Double, rate: Double = rate) -> [Float] {
         [Float](repeating: StandInSegmenter.level(number), count: Int(seconds * rate))
     }
 
     /// In the chunks transcribe reads.
-    private func feed(_ samples: [Float], to identifier: SpeakerIdentifier, rate: Double = rate) {
+    func feed(_ samples: [Float], to identifier: SpeakerIdentifier, rate: Double = rate) {
         let chunk = Int(rate * chunkSeconds)
         for start in stride(from: 0, to: samples.count, by: chunk) {
             identifier.append(Array(samples[start..<min(start + chunk, samples.count)]))
@@ -424,14 +424,14 @@ struct SpeakerIdentifierTests {
 
     /// Says lines from `start` to `end`, as the transcriber does, a few seconds each: only someone who says words is
     /// remembered.
-    private func say(from start: Double, to end: Double, to identifier: SpeakerIdentifier) {
+    func say(from start: Double, to end: Double, to identifier: SpeakerIdentifier) {
         for lineStart in stride(from: start, to: end, by: 4) {
             _ = identifier.parts(of: line(from: lineStart, to: min(lineStart + 4, end)))
         }
     }
 
     /// Who said each part of a line from `start` to `end`.
-    private func label(
+    func label(
         from start: Double,
         to end: Double,
         by identifier: SpeakerIdentifier,
@@ -441,7 +441,7 @@ struct SpeakerIdentifierTests {
     }
 
     /// A line of their words, one every half second, or `words` of them, each saying when it starts.
-    private func line(from start: Double, to end: Double, words: Int? = nil) -> TranscriptUpdate {
+    func line(from start: Double, to end: Double, words: Int? = nil) -> TranscriptUpdate {
         let step = words.map { (end - start) / Double($0) } ?? 0.5
         let timed = stride(from: start, to: end - 0.01, by: step).map { time in
             TimedWord(text: "w\(Double((time * 10).rounded()) / 10) ", start: time, end: min(time + step * 0.8, end))
@@ -452,7 +452,7 @@ struct SpeakerIdentifierTests {
         return update
     }
 
-    private func temporaryDatabase() -> URL {
+    func temporaryDatabase() -> URL {
         FileManager.default.temporaryDirectory.appendingPathComponent("transcribe-tests-\(UUID())/speakers.db")
     }
 }

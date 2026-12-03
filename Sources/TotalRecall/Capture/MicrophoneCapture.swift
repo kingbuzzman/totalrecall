@@ -11,9 +11,9 @@ import Shared
 /// 30 to 40 dB down, at -55 to -70 dB, with near silence between words. A built-in microphone that stays well below
 /// speech, and below the call's own sound coming back from the speakers, is tried through voice processing as well
 /// (`VoiceProcessingSession`), which macOS does not turn down. A trial runs its whole length, whoever speaks, and
-/// takes over only once it hears speech clearly louder than the plain microphone in the same second; then it stays for
-/// as long as the device is recorded. While a trial runs, macOS turns other apps' audio down a little, so a microphone
-/// that only is quiet, such as one nobody speaks into while the call is in headphones, is tried less and less often.
+/// takes over only once it hears speech clearly louder than the plain microphone in the same second (`judgeTrial`);
+/// then it stays for as long as the device is recorded. While a trial runs, macOS turns other apps' audio down a
+/// little, so a microphone that only is quiet is tried less and less often, and not at all once it was turned off.
 ///
 /// Only one voice-processing session runs at a time: one started while another reconfigured has deadlocked inside
 /// macOS for good.
@@ -39,7 +39,7 @@ final class MicrophoneCapture {
     /// Seconds a voice-processing trial gets to hear speech louder before it is given up.
     static let trialSeconds = 10
     /// The waits before the next trial after one gave up, as each ducks other apps' audio while it runs: 30 s, doubling
-    /// after each one that gave up in a row, up to 5 minutes; and 5 minutes after voice processing was turned off.
+    /// after each one that gave up in a row, up to 5 minutes.
     static let firstWaitBetweenTrials = 30.0
     static let longestWaitBetweenTrials = 300.0
 
@@ -79,12 +79,17 @@ final class MicrophoneCapture {
     private var trial: Trial?
     /// The device voice processing took over, until `takeVoiceProcessingTakeover()` reports it.
     private var voiceProcessingTookOver: InputDevice?
+    /// The device voice processing failed to restart on, and why, until `takeVoiceProcessingFailure()` reports it.
+    private var voiceProcessingFailure: (device: InputDevice, reason: String)?
+    /// Whether voice processing was turned off: it is not tried again for the rest of the recording.
+    private var voiceProcessingIsOff = false
 
-    /// A voice-processing session tried against the dead microphone, and what it heard.
+    /// A voice-processing session tried against the dead microphone: its seconds, and those not judged yet.
     private struct Trial {
         let session: any MicrophoneCaptureSession
         var level = LoudnessWindow()
         var seconds = 0
+        var unjudged: [Double] = []
     }
 
     /// `onSamples` is called on a Core Audio thread, only for the session being recorded. `findTarget`, the session
@@ -141,6 +146,7 @@ final class MicrophoneCapture {
             session = try startSession(of: target, id: sessionID, voiceProcessing: staysOnVoiceProcessing)
         } catch  where staysOnVoiceProcessing {
             session = try startSession(of: target, id: sessionID, voiceProcessing: false)
+            lock.withLock { voiceProcessingFailure = (target, error.localizedDescription) }
         }
         lock.withLock {
             if let pending { replaced.append(pending) }
@@ -191,13 +197,11 @@ final class MicrophoneCapture {
     }
 
     /// Records the microphone through voice processing or not, as the user asked, from the new session's first
-    /// sound. Turned off, voice processing is not tried again for `longestWaitBetweenTrials`. Runs on the capture queue.
+    /// sound. Turned off, voice processing is not tried again for the rest of the recording. Runs on the capture queue.
     func useVoiceProcessing(_ isOn: Bool) throws {
         let started: (device: InputDevice, sessionID: Int)? = lock.withLock {
-            if !isOn {
-                nextTrialUptime = uptimeSeconds() + Self.longestWaitBetweenTrials
-                recentLevels = []
-            }
+            voiceProcessingIsOff = !isOn
+            if !isOn { recentLevels = [] }
             if trial != nil { endTrial() }
             guard let current = pending ?? active, current.usesVoiceProcessing != isOn else { return nil }
             nextSessionID += 1
@@ -217,6 +221,14 @@ final class MicrophoneCapture {
         lock.withLock {
             defer { voiceProcessingTookOver = nil }
             return voiceProcessingTookOver
+        }
+    }
+
+    /// The device voice processing failed to restart on, and why, once; it is recorded plainly instead.
+    func takeVoiceProcessingFailure() -> (device: InputDevice, reason: String)? {
+        lock.withLock {
+            defer { voiceProcessingFailure = nil }
+            return voiceProcessingFailure
         }
     }
 
@@ -307,7 +319,7 @@ final class MicrophoneCapture {
                 if active?.usesVoiceProcessing == false { watchLevel(samples, now: now) }
                 return true
             }
-            if sessionID == trial?.session.id { return judgeTrial(samples, now: now) }
+            if sessionID == trial?.session.id { return hearTrial(samples, now: now) }
             guard let pending, sessionID == pending.id else { return false }
             let activeWentQuiet = now - lastActiveAudioUptime > captureStallSeconds
             guard samples.contains(where: { $0 != 0 }) || activeWentQuiet else { return false }
@@ -324,46 +336,59 @@ final class MicrophoneCapture {
         if shouldRecord { onSamples(samples, hostTime, sessionID) }
     }
 
-    /// Follows the level of the plain session being recorded, and asks for a trial once it has stayed quiet long enough.
-    /// A trial under way is left to run its course: speech into a turned-down microphone makes it louder, but that is
-    /// when voice processing shows it hears more. Under `lock`.
+    /// Follows the level of the plain session being recorded: judges the trial's seconds by each of its own, and asks for
+    /// a trial once it has stayed quiet long enough. A trial under way is left to run its course: speech into a
+    /// turned-down microphone makes it louder, but that is when voice processing shows it hears more. Under `lock`.
     private func watchLevel(_ samples: [Float], now: Double) {
         guard let level = plainLevel.add(samples) else { return }
+        let previous = lastPlainLevel ?? level
         lastPlainLevel = level
         recentLevels = Array((recentLevels + [level]).suffix(Self.quietSeconds))
+        if trial != nil { return judgeTrial(plain: max(previous, level), now: now) }
         let quiet = recentLevels.count(where: { $0 < Self.quietLevel })
-        if let active, trial == nil, recentLevels.count == Self.quietSeconds, quiet >= Self.quietSeconds - 1,
-            pending == nil, now >= nextTrialUptime, canUseVoiceProcessing(active.device)
+        if let active, recentLevels.count == Self.quietSeconds, quiet >= Self.quietSeconds - 1, pending == nil,
+            now >= nextTrialUptime, !voiceProcessingIsOff, canUseVoiceProcessing(active.device)
         {
             wantsTrial = true
         }
     }
 
-    /// Whether to record a buffer from the voice-processing trial: only once it has heard speech clearly louder than the
-    /// plain microphone in the same second, when it takes over. Under `lock`.
-    private func judgeTrial(_ samples: [Float], now: Double) -> Bool {
-        guard var trial, let active else { return false }
-        guard let level = trial.level.add(samples) else {
-            self.trial = trial
-            return false
+    /// Hears a buffer of the trial, not recorded: its seconds wait for the plain microphone to judge them. Under `lock`.
+    private func hearTrial(_ samples: [Float], now: Double) -> Bool {
+        guard var trial else { return false }
+        if let level = trial.level.add(samples) {
+            trial.seconds += 1
+            trial.unjudged.append(level)
         }
-        trial.seconds += 1
         self.trial = trial
-        if let lastPlainLevel, level >= Self.quietLevel, level >= lastPlainLevel + Self.takeoverMargin {
+        if trial.seconds > Self.trialSeconds + 1 { giveUpTrial(now: now) }  // The plain microphone judges it no more.
+        return false
+    }
+
+    /// Judges the trial's seconds since the plain microphone's last against `plain`, the louder of its last two, which
+    /// take in each of the trial's, as speech starting late in a trial's second is early in the plain one's next. Voice
+    /// processing takes over once it heard speech clearly louder, and gives up after `trialSeconds`. Under `lock`.
+    private func judgeTrial(plain: Double, now: Double) {
+        guard var trial, let active, !trial.unjudged.isEmpty else { return }
+        if trial.unjudged.contains(where: { $0 >= Self.quietLevel && $0 >= plain + Self.takeoverMargin }) {
             replaced.append(active)
             self.active = trial.session
             self.trial = nil
             voiceProcessingTookOver = trial.session.device
             failedTrials = 0
             lastActiveAudioUptime = now
-            return true
+            return
         }
-        if trial.seconds >= Self.trialSeconds {
-            endTrial()
-            failedTrials += 1
-            nextTrialUptime = now + Self.waitBetweenTrials(afterFailures: failedTrials)
-        }
-        return false
+        trial.unjudged = []
+        self.trial = trial
+        if trial.seconds >= Self.trialSeconds { giveUpTrial(now: now) }
+    }
+
+    /// The trial heard nothing louder: it ends, and the next waits longer.
+    private func giveUpTrial(now: Double) {
+        endTrial()
+        failedTrials += 1
+        nextTrialUptime = now + Self.waitBetweenTrials(afterFailures: failedTrials)
     }
 
     /// Gives up the voice-processing trial; `finishSwitch()` stops it. Under `lock`.

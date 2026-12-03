@@ -80,6 +80,7 @@ final class AppModel {
     /// Since when the Mac has been awake for its user, and the meetings it was opened in the middle of, each asked
     /// about once: see `startDueMeeting()`.
     @ObservationIgnored var wakefulness = Wakefulness()
+    @ObservationIgnored var graphicsCheck = GraphicsCheck(graphicsBit: graphicsCapability)
     var askedMeetings: Set<ScheduledMeeting> = []
     private var observers: [any NSObjectProtocol] = []
     /// Played with each warning, as `record-meetings` does: one of macOS's own sounds, softly.
