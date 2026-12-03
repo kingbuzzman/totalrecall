@@ -15,7 +15,10 @@ import Shared
 /// as long as the device is recorded. While a trial runs, macOS turns other apps' audio down a little, so a microphone
 /// that only is quiet, such as one nobody speaks into while the call is in headphones, is tried less and less often.
 ///
-/// Thread-safe: audio callbacks, device listeners and the writer queue share the state below under `lock`.
+/// Only one voice-processing session runs at a time: one started while another reconfigured has deadlocked inside
+/// macOS for good.
+///
+/// Thread-safe: audio callbacks, device listeners and the capture queue share the state below under `lock`.
 final class MicrophoneCapture {
     /// Starts capturing a device: `(device, sessionID, onSamples, onDeviceChange)`.
     typealias SessionFactory = (
@@ -92,7 +95,9 @@ final class MicrophoneCapture {
         onSamples: @escaping MicrophoneAudioHandler,
         findTarget: @escaping (String?) -> InputDevice? = MicrophoneCapture.systemTarget,
         makeSession: @escaping SessionFactory = MicrophoneSession.init,
-        makeVoiceProcessingSession: @escaping SessionFactory = VoiceProcessingSession.init,
+        makeVoiceProcessingSession: @escaping SessionFactory = VoiceProcessingStarter.shared.guarding(
+            VoiceProcessingSession.init
+        ),
         canUseVoiceProcessing: @escaping (InputDevice) -> Bool = { $0.isBuiltIn }
     ) {
         self.preferredName = preferredName
@@ -123,14 +128,20 @@ final class MicrophoneCapture {
     }
 
     /// Starts recording the target device. While another device is recording, the new one waits as pending. A device
-    /// recorded through voice processing restarts through it, as its plain signal is still silenced.
+    /// recorded through voice processing restarts through it, as its plain signal is still silenced; plainly, if
+    /// voice processing fails to start.
     func start() throws {
         guard let target = targetDevice() else { throw MessageError("no microphone available") }
         let (sessionID, staysOnVoiceProcessing) = lock.withLock {
             nextSessionID += 1
             return (nextSessionID, active?.usesVoiceProcessing == true && active?.device.id == target.id)
         }
-        let session = try startSession(of: target, id: sessionID, voiceProcessing: staysOnVoiceProcessing)
+        let session: any MicrophoneCaptureSession
+        do {
+            session = try startSession(of: target, id: sessionID, voiceProcessing: staysOnVoiceProcessing)
+        } catch where staysOnVoiceProcessing {
+            session = try startSession(of: target, id: sessionID, voiceProcessing: false)
+        }
         lock.withLock {
             if let pending { replaced.append(pending) }
             if let trial, trial.session.device.id != target.id { endTrial() }
@@ -151,7 +162,7 @@ final class MicrophoneCapture {
     }
 
     /// Starts trying voice processing on a microphone that stayed quiet, unless a trial gave up too lately. Runs on the
-    /// writer queue.
+    /// capture queue.
     func tryVoiceProcessing() throws {
         let started: (device: InputDevice, sessionID: Int)? = lock.withLock {
             guard wantsTrial else { return nil }
@@ -180,7 +191,7 @@ final class MicrophoneCapture {
     }
 
     /// Records the microphone through voice processing or not, as the user asked, from the new session's first
-    /// sound. Turned off, voice processing is not tried again for `longestWaitBetweenTrials`. Runs on the writer queue.
+    /// sound. Turned off, voice processing is not tried again for `longestWaitBetweenTrials`. Runs on the capture queue.
     func useVoiceProcessing(_ isOn: Bool) throws {
         let started: (device: InputDevice, sessionID: Int)? = lock.withLock {
             if !isOn {
@@ -218,7 +229,7 @@ final class MicrophoneCapture {
     }
 
     /// Stops sessions that were switched away from and returns the new device if a switch to another device completed.
-    /// Runs on the writer queue, never inside an audio callback.
+    /// Runs on the capture queue, never inside an audio callback.
     func finishSwitch() -> InputDevice? {
         let (finished, newDevice) = lock.withLock {
             defer {
@@ -243,18 +254,43 @@ final class MicrophoneCapture {
         sessions.forEach { $0.stop() }
     }
 
-    /// Starts a session of `device`, through voice processing or not, that delivers to this capture.
+    /// Starts a session of `device`, through voice processing or not, that delivers to this capture; through voice
+    /// processing, once every other session through it is stopped.
     private func startSession(
         of device: InputDevice,
         id: Int,
         voiceProcessing: Bool
     ) throws -> any MicrophoneCaptureSession {
-        try (voiceProcessing ? makeVoiceProcessingSession : makeSession)(
+        if voiceProcessing { stopVoiceProcessingSessions() }
+        return try (voiceProcessing ? makeVoiceProcessingSession : makeSession)(
             device,
             id,
             { [weak self] in self?.deliver($0, hostTime: $1, from: $2) },
             { [weak self] in self?.noteDeviceChange() }
         )
+    }
+
+    /// Stops the sessions through voice processing, whichever they are: the one recorded, if it is one, is then
+    /// replaced by the session starting.
+    private func stopVoiceProcessingSessions() {
+        let sessions = lock.withLock {
+            var sessions = replaced.filter(\.usesVoiceProcessing)
+            replaced.removeAll { $0.usesVoiceProcessing }
+            if let trial {
+                sessions.append(trial.session)
+                self.trial = nil
+            }
+            if let session = pending, session.usesVoiceProcessing {
+                sessions.append(session)
+                pending = nil
+            }
+            if let session = active, session.usesVoiceProcessing {
+                sessions.append(session)
+                active = nil
+            }
+            return sessions
+        }
+        sessions.forEach { $0.stop() }
     }
 
     private func noteDeviceChange() {

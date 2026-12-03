@@ -17,7 +17,8 @@ struct LevelSnapshot {
 /// With a `rawSink`, the unprocessed microphone (left) and system audio (right), pre-roll included, are also written
 /// there, for tuning the processing against real recordings.
 ///
-/// The append methods are called from audio callbacks; everything else runs on the writer queue.
+/// The append methods are called from audio callbacks, and the stall and delivery counts from the capture queue;
+/// everything else runs on the writer queue.
 final class Recorder {
     enum Input {
         case microphone
@@ -28,6 +29,9 @@ final class Recorder {
     private static let startupGraceSeconds = 2.0
     /// When one track is this far ahead of the other, the other is padded with silence so writing continues.
     private static let maxLagFrames = Int(sampleRate * 1.0)
+    /// While nothing plays, the system audio is filled with silence once it has delivered nothing for this long: as it
+    /// goes, so that the microphone is written, and transcribed, without waiting for `maxLagFrames`.
+    private static let idleFillSeconds = 0.1
     /// Most silence inserted at the start of a track to align it with the other one or with the recording's start.
     private static let maxStartOffsetFrames = Int(sampleRate * 5.0)
 
@@ -47,6 +51,8 @@ final class Recorder {
     private let sink: any AudioSink
     private let rawSink: (any AudioSink)?
     private var isClosed = false
+    /// Whether nothing plays, so that the system audio delivers nothing: silence (see `setSystemIdle`).
+    private var systemIsIdle = false
     /// Raw audio taken off the tracks under the lock, written by `writeAvailable()` outside it.
     private var pendingRaw: [(microphone: [Float], system: [Float])] = []
     /// The pre-roll taken off the tracks under the lock, which `writeAvailable()` warms the echo canceller up on
@@ -104,6 +110,12 @@ final class Recorder {
             guard let kept = beforeRecordingEnd(samples, hostTime: hostTime, track: system) else { return }
             system.append(kept, hostTime: hostTime)
         }
+    }
+
+    /// Tells whether nothing plays, as the capture queue finds: while so, the system audio's silence is filled in as the
+    /// microphone goes.
+    func setSystemIdle(_ isIdle: Bool) {
+        lock.withLock { systemIsIdle = isIdle }
     }
 
     /// Gives a freshly restarted capture the full stall window to deliver its first buffer.
@@ -233,6 +245,8 @@ final class Recorder {
             let paddedLength = (system.count + frameSize - 1) / frameSize * frameSize
             microphone.padWithSilence(toCount: paddedLength)
             system.padWithSilence(toCount: paddedLength)
+        } else if systemIsIdle, system.secondsSinceLastBuffer > Self.idleFillSeconds {
+            system.padWithSilence(toCount: microphone.count)
         } else if abs(microphone.count - system.count) > Self.maxLagFrames {
             let longest = max(microphone.count, system.count)
             microphone.padWithSilence(toCount: longest)

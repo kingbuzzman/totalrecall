@@ -13,13 +13,15 @@ package struct StoppedBeforeRecording: LocalizedError {
 package final class RecordingSession {
     private static let tickSeconds = 0.25
     private static let ticksPerLevelUpdate = 4
+    /// How long `stop()` waits for the captures to stop before it saves the recording without them.
+    static let captureStopSeconds = 5.0
 
     /// Called on the writer queue when only streaming to stdout and the program reading it has gone away. With
     /// `--stream`, the file keeps recording instead.
     package var onOutputClosed: (@Sendable () -> Void)?
     /// Called on the writer queue the moment the recording starts, once the captures deliver audio (see `start()`).
     package var onRecordingStarted: (@Sendable () -> Void)?
-    /// Called on the writer queue when the microphone goes on or off voice processing, automatically or as asked.
+    /// Called on the capture queue when the microphone goes on or off voice processing, automatically or as asked.
     package var onVoiceProcessingChange: (@Sendable (Bool) -> Void)?
     private let destination: Destination
     /// Encodes the recording into the output file's format as it records, when that needs encoding.
@@ -34,14 +36,21 @@ package final class RecordingSession {
     private let isCommandLine: Bool
     private let writerQueue: DispatchQueue
     private let writerTimer: any DispatchSourceTimer
+    /// Where the captures are restarted and stopped, apart from the writer queue: macOS can hang there for good, as it
+    /// has starting voice processing, which must not keep the recording from being written and saved.
+    private let captureQueue: DispatchQueue
+    private let captureTimer: any DispatchSourceTimer
     /// Whether the recording started; used only on the writer queue.
     private var hasStarted = false
     /// Whether `stop()` came first, before the recording could start; used only on the writer queue.
     private var isStopped = false
+    /// Whether `stop()` stopped the captures; used only on the capture queue.
+    private var capturesAreStopped = false
     /// Whether `stop()` found the recording started, so `save()` has something to save.
     private var hasRecording = false
     private var isOutputClosed = false
     private var ticks = 0
+    /// Used only on the capture queue.
     private var usesVoiceProcessing = false
     /// Stops the device-change notifications `start()` asked for; in an app, which goes on after a recording, they
     /// would otherwise keep each recording's session alive.
@@ -75,6 +84,7 @@ package final class RecordingSession {
             }
             ?? StatusLine(recorder: recorder, isStreaming: destination.streams)
         let writerQueue = DispatchQueue(label: "totalrecall.writer")
+        let captureQueue = DispatchQueue(label: "totalrecall.captures")
         self.destination = destination
         encoder = sinks.encoder
         isCommandLine = messages == nil
@@ -84,6 +94,7 @@ package final class RecordingSession {
         self.microphoneCapture = microphoneCapture
         self.status = status
         self.writerQueue = writerQueue
+        self.captureQueue = captureQueue
         supervisor = CaptureSupervisor(
             recorder: recorder,
             systemCapture: systemCapture,
@@ -91,6 +102,7 @@ package final class RecordingSession {
             announce: status.announce
         )
         writerTimer = DispatchSource.makeTimerSource(queue: writerQueue)
+        captureTimer = DispatchSource.makeTimerSource(queue: captureQueue)
         if let fileAndStream = sinks.fileAndStream, let file = destination.file {
             fileAndStream.onStreamClosed = { [status] in
                 status.announce("the program reading the stream exited; still recording to \(file.url.path)")
@@ -142,9 +154,12 @@ package final class RecordingSession {
             removePartialRecording()
             throw error
         }
-        stopWatchingDevices = onSystemDeviceChange(queue: writerQueue) { [supervisor] in
+        stopWatchingDevices = onSystemDeviceChange(queue: captureQueue) { [supervisor] in
             supervisor.systemDevicesChanged()
         }
+        captureTimer.schedule(deadline: .now() + Self.tickSeconds, repeating: Self.tickSeconds)
+        captureTimer.setEventHandler { [weak self] in self?.superviseCaptures() }
+        captureTimer.resume()
         nonisolated(unsafe) let session = self  // used on the writer queue, as everything else of the recording is
         writerQueue.async {
             guard !session.isStopped else { return }
@@ -173,9 +188,9 @@ package final class RecordingSession {
     /// Records the microphone through macOS voice processing or not, for when another app's voice processing silences
     /// it and that went unnoticed. Turning it on turns other apps' audio down about 8 dB.
     package func useVoiceProcessing(_ isOn: Bool) {
-        nonisolated(unsafe) let session = self  // used on the writer queue, as everything else of the recording is
-        writerQueue.async {
-            guard !session.isStopped, let microphoneCapture = session.microphoneCapture else { return }
+        nonisolated(unsafe) let session = self  // used on the capture queue, as the rest of the captures are
+        captureQueue.async {
+            guard !session.capturesAreStopped, let microphoneCapture = session.microphoneCapture else { return }
             do {
                 try microphoneCapture.useVoiceProcessing(isOn)
             } catch {
@@ -185,7 +200,7 @@ package final class RecordingSession {
         }
     }
 
-    /// Tells `onVoiceProcessingChange` when the microphone went on or off voice processing. Runs on the writer queue.
+    /// Tells `onVoiceProcessingChange` when the microphone went on or off voice processing. Runs on the capture queue.
     private func reportVoiceProcessing() {
         let isOn = microphoneCapture?.usesVoiceProcessing ?? false
         guard isOn != usesVoiceProcessing else { return }
@@ -200,19 +215,20 @@ package final class RecordingSession {
     }
 
     /// Ends the recording now, stops the captures and finishes the partial recording and the stream: quick, so that
-    /// another recording can start at once. Throws `StoppedBeforeRecording` if the recording had not started yet,
-    /// having deleted what there was of it.
+    /// another recording can start at once. Captures that do not stop within `captureStopSeconds`, macOS stuck in
+    /// them, are left behind, and the recording is finished all the same. Throws `StoppedBeforeRecording` if the
+    /// recording had not started yet, having deleted what there was of it.
     package func stop() throws {
         let stopTime = AudioGetCurrentHostTime()
+        if !stopCaptures(waitingAtMost: Self.captureStopSeconds) {
+            status.announce("the mic or system audio did not stop; finishing the recording without them")
+        }
         hasRecording = writerQueue.sync {
             isStopped = true
             if hasStarted {
                 recorder.stopRecording(at: stopTime)
                 writerTimer.cancel()
             }
-            stopWatchingDevices()
-            microphoneCapture?.stop()
-            systemCapture.stop()
             do {
                 try recorder.close()
             } catch {
@@ -247,6 +263,21 @@ package final class RecordingSession {
         say("Saved \(output.url.path)")
     }
 
+    /// Stops the captures, on the capture queue; false if they have not stopped within `seconds`.
+    private func stopCaptures(waitingAtMost seconds: Double) -> Bool {
+        nonisolated(unsafe) let session = self  // used on the capture queue, as the rest of the captures are
+        let stopped = DispatchSemaphore(value: 0)
+        captureQueue.async {
+            session.capturesAreStopped = true
+            session.captureTimer.cancel()
+            session.stopWatchingDevices()
+            session.microphoneCapture?.stop()
+            session.systemCapture.stop()
+            stopped.signal()
+        }
+        return stopped.wait(timeout: .now() + seconds) == .success
+    }
+
     private func removePartialRecording() {
         if let output = destination.file { try? FileManager.default.removeItem(at: output.partialURL) }
     }
@@ -269,10 +300,15 @@ package final class RecordingSession {
         writerTimer.resume()
     }
 
-    /// Runs on the writer queue.
-    private func tick() {
+    /// Keeps the captures alive. Runs on the capture queue.
+    private func superviseCaptures() {
+        guard !capturesAreStopped else { return }
         supervisor.supervise()
         reportVoiceProcessing()
+    }
+
+    /// Runs on the writer queue.
+    private func tick() {
         do {
             try recorder.writeAvailable()
         } catch {

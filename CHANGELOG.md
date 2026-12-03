@@ -13,6 +13,8 @@ Each release's notes on GitHub come from its section here (see `.github/workflow
 - Fixed: with the raw debug recording on, a failure writing it lost that stretch of the recording too.
 - Fixed: `scripts/record-meetings` skipped a meeting after a crash; it now records into `rec-2`, and retries if totalrecall fails.
 - Fixed: with Google Meet, your side could stay almost silent for many minutes; the mic now moves to voice processing within about half a minute.
+- Fixed: macOS hanging as voice processing restarted the mic stopped the recording for good, and Stop with it; the recording now goes on and saves, the mic restarting without voice processing.
+- Fixed: while nothing played, the system audio was taken for broken and rebuilt every few seconds, and the mic written a second at a time; that silence is now filled in as it goes.
 - Echo cancelling tunes itself to the room: it tries settings side by side and keeps the one that removes the most echo.
 - Recordings say which version made them ("encoding application"), in .m4a, .caf and the formats ffmpeg writes.
 
@@ -34,7 +36,7 @@ Each release's notes on GitHub come from its section here (see `.github/workflow
 - Find More Lines in This Voice sorts a speaker's lines by voice, for two people given one name.
 - The names offered include the meeting's guests on the calendar.
 - Transcript lines are selected whole; ⌘C copies them.
-- Settings › Recording › Echo graphs the call and your mic live, before and after echo removal; tune it by hand there.
+- Settings › Recording › Echo graphs the call and your mic live, before and after echo removal; tune it by hand there. It listens, and draws, only while it can be seen.
 - Assistant (Settings › Assistant, off by default): a small floating window says what the call is about and what you could say next, via `claude` or `cursor-agent`; a flash model answers live, a careful one corrects it.
 - Assistant: its clock button lists what the call has been about, as it went; drag it anywhere, from where Settings › Assistant › Window says it opens.
 - Assistant: how visible it is while not in use is set in Settings › Assistant › Window.

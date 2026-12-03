@@ -16,6 +16,7 @@ struct CaptureSupervisorTests {
     let microphone: MicrophoneCapture
     let supervisor: CaptureSupervisor
     let announcements = Announcements()
+    let output = FakeOutput()
 
     init() throws {
         microphone = devices.capture(onSamples: recorder.appendMicrophone)
@@ -23,7 +24,8 @@ struct CaptureSupervisorTests {
             recorder: recorder,
             systemCapture: system,
             microphoneCapture: microphone,
-            announce: announcements.append
+            announce: announcements.append,
+            isOutputPlaying: { [output] in output.isPlaying }
         )
         try microphone.start()
     }
@@ -202,7 +204,8 @@ struct CaptureSupervisorTests {
             recorder: recorder,
             systemCapture: system,
             microphoneCapture: nil,
-            announce: announcements.append
+            announce: announcements.append,
+            isOutputPlaying: { true }
         )
         try await Task.sleep(for: .seconds(captureStallSeconds + 0.1))
 
@@ -212,10 +215,70 @@ struct CaptureSupervisorTests {
         #expect(devices.sessions.count == 1)
     }
 
+    @Test func leavesSystemAudioAloneWhileNothingPlays() async throws {
+        output.isPlaying = false
+        try await Task.sleep(for: .seconds(captureStallSeconds + 0.1))
+        recorder.resetStallTimer(for: .microphone)
+
+        supervisor.supervise()
+        try await Task.sleep(for: .seconds(CaptureOutage.announceAfterSeconds / 5))
+        supervisor.supervise()
+
+        #expect(system.starts == 0)
+        #expect(announcements.messages.isEmpty)
+    }
+
+    @Test func givesSystemAudioTimeToDeliverOnceSomethingPlaysAgain() async throws {
+        output.isPlaying = false
+        try await Task.sleep(for: .seconds(captureStallSeconds + 0.1))
+        recorder.resetStallTimer(for: .microphone)
+        supervisor.supervise()
+
+        output.isPlaying = true
+        supervisor.supervise()
+        #expect(system.starts == 0)
+
+        try await Task.sleep(for: .seconds(captureStallSeconds + 0.1))
+        recorder.resetStallTimer(for: .microphone)
+        supervisor.supervise()
+        #expect(system.starts == 1)
+    }
+
+    @Test func fillsInTheSilenceOfSystemAudioWhileNothingPlays() async throws {
+        let sink = CapturingSink()
+        let recorder = Recorder(writingTo: sink, includesMicrophone: true, isolatesSpeakers: true, echo: nil)
+        let supervisor = CaptureSupervisor(
+            recorder: recorder,
+            systemCapture: system,
+            microphoneCapture: nil,
+            announce: announcements.append,
+            isOutputPlaying: { false }
+        )
+        let start = AudioGetCurrentHostTime()
+        recorder.startRecording(at: start)
+        recorder.appendSystem([Float](repeating: 0, count: 480), hostTime: start)
+        recorder.appendMicrophone([Float](repeating: 0.1, count: 480), hostTime: start, session: 1)
+        try recorder.writeAvailable()
+        let written = sink.left.count
+        try await Task.sleep(for: .seconds(captureStallSeconds + 0.1))
+        supervisor.supervise()
+
+        let later = start + AudioConvertNanosToHostTime(10_000_000)
+        recorder.appendMicrophone([Float](repeating: 0.1, count: 4_800), hostTime: later, session: 1)
+        try recorder.writeAvailable()
+
+        #expect(sink.left.count - written >= 4_800 - EchoCanceller.frameSize)
+    }
+
     private func keepAudioFlowing() {
         recorder.resetStallTimer(for: .microphone)
         recorder.resetStallTimer(for: .system)
     }
+}
+
+/// Whether any app plays audio, as the test says.
+final class FakeOutput {
+    var isPlaying = true
 }
 
 final class Announcements {

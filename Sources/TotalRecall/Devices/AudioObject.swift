@@ -64,6 +64,20 @@ func allDevices() -> [AudioDeviceID] {
     (try? readObjectIDs(systemObject, propertyAddress(kAudioHardwarePropertyDevices))) ?? []
 }
 
+/// Whether any app plays through any output device; aggregate devices, such as the system audio capture's own, aside.
+/// While none does, the system audio tap delivers nothing at all. A device whose state cannot be read counts as playing.
+func isAnyOutputPlaying() -> Bool {
+    allDevices().contains { device in
+        let transportType = propertyAddress(kAudioDevicePropertyTransportType)
+        let transport = try? readProperty(device, transportType, initialValue: UInt32(0))
+        guard transport != kAudioDeviceTransportTypeAggregate else { return false }
+        let outputStreams = propertyAddress(kAudioDevicePropertyStreams, scope: kAudioObjectPropertyScopeOutput)
+        guard let streams = try? readObjectIDs(device, outputStreams), !streams.isEmpty else { return false }
+        let running = propertyAddress(kAudioDevicePropertyDeviceIsRunningSomewhere)
+        return (try? readProperty(device, running, initialValue: UInt32(0))) != 0
+    }
+}
+
 /// Calls `handler` on `queue` whenever the system input, the system output, or the list of devices changes, until the
 /// returned function is called.
 func onSystemDeviceChange(queue: DispatchQueue, _ handler: @escaping () -> Void) -> () -> Void {

@@ -48,6 +48,8 @@ final class FakeMicrophones {
     var voiceProcessingFailure: (any Error)?
     /// Whether the devices can be recorded through voice processing.
     var canUseVoiceProcessing = true
+    /// Called as each voice-processing session starts, before it does.
+    var onVoiceProcessingStart: () -> Void = {}
     private(set) var sessions: [Session] = []
     private(set) var preferredNames: [String?] = []
 
@@ -70,6 +72,7 @@ final class FakeMicrophones {
                 return session
             },
             makeVoiceProcessingSession: { [weak self] device, id, onSamples, onDeviceChange in
+                self?.onVoiceProcessingStart()
                 if let failure = self?.voiceProcessingFailure { throw failure }
                 let session = Session(
                     device: device,

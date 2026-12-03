@@ -65,6 +65,15 @@ final class CaptureOutage {
         announce("\(name) unavailable, retrying: \(reason)")
     }
 
+    /// Ends the outage without a word, as the capture turned out to have nothing to deliver.
+    func end() {
+        start = nil
+        attempts = 0
+        nextRestart = 0
+        isAnnounced = false
+        lastError = nil
+    }
+
     /// A device change is a new reason to restart: retry it at the shortest delay again.
     func resetBackoff() {
         attempts = 0
@@ -72,11 +81,7 @@ final class CaptureOutage {
 
     private func end(after seconds: Double) {
         if isAnnounced { announce("\(name) back after \(describe(seconds))") }
-        start = nil
-        attempts = 0
-        nextRestart = 0
-        isAnnounced = false
-        lastError = nil
+        end()
     }
 
     private func describe(_ seconds: Double) -> String {

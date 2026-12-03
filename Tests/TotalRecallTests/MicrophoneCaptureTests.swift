@@ -302,6 +302,43 @@ struct MicrophoneCaptureTests {
         #expect(devices.sessions.map(\.usesVoiceProcessing) == [false, true, true])
     }
 
+    @Test func stopsTheVoiceProcessingRecordedBeforeRestartingThroughIt() throws {
+        let capture = try captureTryingVoiceProcessing()
+        devices.sessions[1].deliver(speechSecond)
+        devices.onVoiceProcessingStart = { [weak devices] in
+            #expect(devices?.sessions.filter(\.usesVoiceProcessing).allSatisfy(\.isStopped) == true)
+        }
+
+        try capture.start()
+        devices.sessions[2].deliver(speechSecond)
+
+        #expect(devices.sessions[1].isStopped)
+        #expect(capture.usesVoiceProcessing)
+        #expect(received.sessions.last == 3)
+    }
+
+    @Test func restartsAMicPlainlyWhenVoiceProcessingFailsToStart() throws {
+        let capture = try captureTryingVoiceProcessing()
+        devices.sessions[1].deliver(speechSecond)
+        devices.voiceProcessingFailure = MessageError("voice processing did not start within 10 s")
+
+        try capture.start()
+        devices.sessions[2].deliver(speechSecond)
+
+        #expect(devices.sessions.map(\.usesVoiceProcessing) == [false, true, false])
+        #expect(!capture.usesVoiceProcessing)
+        #expect(received.sessions.last == 3)
+    }
+
+    @Test func stopsATrialBeforeTurningVoiceProcessingOn() throws {
+        let capture = try captureTryingVoiceProcessing()
+        devices.onVoiceProcessingStart = { [weak devices] in #expect(devices?.sessions[1].isStopped == true) }
+
+        try capture.useVoiceProcessing(true)
+
+        #expect(devices.sessions.count == 3)
+    }
+
     @Test func movesToAnotherMicWithoutVoiceProcessing() throws {
         let capture = try captureTryingVoiceProcessing()
         devices.sessions[1].deliver(speechSecond)

@@ -3,31 +3,42 @@ import TotalRecall
 
 /// Echo cancelling, in Settings › Recording: the call and the microphone, as heard and as cleaned, live, what the
 /// canceller makes of them, and how it is tuned: automatically, or by hand, to how late the speakers reach the
-/// microphone. While it shows and nothing is being recorded, it listens to both, keeping nothing.
+/// microphone. While it can be seen and nothing is being recorded, it listens to both, keeping nothing; it draws only
+/// while it can be seen.
 struct EchoSettings: View {
+    /// How often what it says under the graph is updated; the graph itself scrolls at the display's rate.
+    private static let updateSeconds = 0.25
+
     @Environment(AppModel.self) private var model
     @Setting(AppSettings.Key.tunesEchoByHand) private var tunesByHand = false
     @Setting(AppSettings.Key.echoLateSeconds) private var lateSeconds = 0.0
     @State private var problem: String?
+    @State private var isVisible = false
 
     var body: some View {
         Section {
-            TimelineView(.periodic(from: .now, by: 0.1)) { _ in
-                let readings = model.echoReadings
-                VStack(alignment: .leading, spacing: 8) {
-                    EchoGraph(readings: readings, callLateSeconds: shownLate(readings)).frame(height: 120)
-                    legend(readings)
-                    Text(status(readings)).font(.callout).fixedSize(horizontal: false, vertical: true)
-                    Picker("Tuning", selection: $tunesByHand) {
-                        Text("Automatic").tag(false)
-                        Text("By hand").tag(true)
+            VStack(alignment: .leading, spacing: 8) {
+                TimelineView(.animation(paused: !isVisible)) { _ in
+                    let readings = model.echoReadings
+                    EchoGraph(readings: readings, callLateSeconds: shownLate(readings), now: .now)
+                }
+                .frame(height: 120)
+                TimelineView(.animation(minimumInterval: Self.updateSeconds, paused: !isVisible)) { _ in
+                    let readings = model.echoReadings
+                    VStack(alignment: .leading, spacing: 8) {
+                        legend(readings)
+                        Text(status(readings)).font(.callout).fixedSize(horizontal: false, vertical: true)
+                        Picker("Tuning", selection: $tunesByHand) {
+                            Text("Automatic").tag(false)
+                            Text("By hand").tag(true)
+                        }
+                        .pickerStyle(.segmented)
+                        .onChange(of: tunesByHand) { _, byHand in
+                            if byHand { lateSeconds = automaticLate(readings) }
+                            model.tuneEcho()
+                        }
+                        slider(readings)
                     }
-                    .pickerStyle(.segmented)
-                    .onChange(of: tunesByHand) { _, byHand in
-                        if byHand { lateSeconds = automaticLate(readings) }
-                        model.tuneEcho()
-                    }
-                    slider(readings)
                 }
             }
         } header: {
@@ -37,14 +48,20 @@ struct EchoSettings: View {
                 "What your microphone picks up from your speakers is removed. Automatic finds how late it comes, and "
                     + "how long your room echoes, by trying settings side by side and keeping what removes most. By hand, "
                     + "move the slider until the call's line sits over its echo in your microphone's. With nothing "
-                    + "recording, this listens while it shows, and keeps nothing."
+                    + "recording, this listens while you can see it, and keeps nothing."
             )
             .foregroundStyle(.secondary)
         }
-        .onAppear(perform: check)
-        .onDisappear { model.stopCheckingEcho() }
+        .onWindowVisibilityChange { visible in
+            isVisible = visible
+            if visible { check() } else { model.stopCheckingEcho() }
+        }
+        .onDisappear {
+            isVisible = false
+            model.stopCheckingEcho()
+        }
         .onChange(of: model.isRecording) { _, isRecording in
-            if !isRecording { check() }
+            if !isRecording && isVisible { check() }
         }
     }
 

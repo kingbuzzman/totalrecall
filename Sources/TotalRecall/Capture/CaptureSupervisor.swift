@@ -4,27 +4,33 @@ import Foundation
 let captureStallSeconds = 0.6
 
 /// Rebuilds a capture when its device changed or it stopped delivering audio, retrying a capture that stays down
-/// less and less often (see `CaptureOutage`). Used only on the writer queue.
+/// less and less often (see `CaptureOutage`). The system audio delivers nothing while nothing plays: that is silence,
+/// not an outage. Used only on the capture queue.
 final class CaptureSupervisor {
     private let recorder: Recorder
     private let systemCapture: any RestartableCapture
     private let microphoneCapture: MicrophoneCapture?
     private let announce: (String) -> Void
+    private let isOutputPlaying: () -> Bool
     private let systemOutage: CaptureOutage
     private let microphoneOutage: CaptureOutage
     private var microphoneNeedsRestart = false
     private var devicesChanged = false
+    private var systemIsIdle = false
 
+    /// `isOutputPlaying` tells whether any app plays audio, and defaults to the real devices.
     init(
         recorder: Recorder,
         systemCapture: any RestartableCapture,
         microphoneCapture: MicrophoneCapture?,
-        announce: @escaping (String) -> Void
+        announce: @escaping (String) -> Void,
+        isOutputPlaying: @escaping () -> Bool = isAnyOutputPlaying
     ) {
         self.recorder = recorder
         self.systemCapture = systemCapture
         self.microphoneCapture = microphoneCapture
         self.announce = announce
+        self.isOutputPlaying = isOutputPlaying
         systemOutage = CaptureOutage(name: "system audio", announce: announce)
         microphoneOutage = CaptureOutage(name: "mic", announce: announce)
     }
@@ -77,11 +83,22 @@ final class CaptureSupervisor {
     }
 
     private func superviseSystemAudio(now: Double) {
-        systemOutage.update(deliveries: recorder.deliveries(from: .system), now: now)
-        guard recorder.secondsSinceAudio(from: .system) > captureStallSeconds && systemOutage.canRestart(now: now)
-        else {
-            return
+        let stalled = recorder.secondsSinceAudio(from: .system) > captureStallSeconds
+        let isIdle = stalled && !isOutputPlaying()
+        if isIdle != systemIsIdle {
+            systemIsIdle = isIdle
+            recorder.setSystemIdle(isIdle)
+            if isIdle {
+                systemOutage.end()
+            } else {
+                // Something plays again: the tap gets as long to deliver it as a restarted one would.
+                recorder.resetStallTimer(for: .system)
+                return
+            }
         }
+        guard !isIdle else { return }
+        systemOutage.update(deliveries: recorder.deliveries(from: .system), now: now)
+        guard stalled && systemOutage.canRestart(now: now) else { return }
         systemOutage.restarting(now: now)
         systemCapture.stop()
         do {
