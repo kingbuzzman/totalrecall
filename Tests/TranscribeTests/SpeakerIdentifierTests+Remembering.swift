@@ -1,4 +1,6 @@
+import AVFoundation
 import Foundation
+import Shared
 import Testing
 
 @testable import Transcribe
@@ -82,5 +84,50 @@ extension SpeakerIdentifierTests {
         #expect(label(from: 2, to: 10, by: identifier) == ["Them \(kept.id)"])
         identifier.follow([(merged: kept, into: named)])
         #expect(label(from: 2, to: 10, by: identifier) == ["Ada"])
+    }
+
+    /// Not shown anywhere, but kept with the clip, to trace one that sounds wrong back to where it was cut from.
+    @Test func tagsEachClipWithWhatMadeItAndWhereItWasCutFrom() async throws {
+        let database = try SpeakerDatabase(url: temporaryDatabase())
+        let origin = ClipOrigin(
+            file: URL(filePath: "/meetings/15h00-sync/rec.m4a"),
+            channel: "the system audio (right channel)"
+        )
+        let identifier = try makeIdentifier(database: database, origin: origin)
+        feed(voice(1, seconds: 24), to: identifier)
+        say(from: 0, to: 24, to: identifier)
+        identifier.finish()
+        identifier.conclude()
+
+        let person = try #require(try database.people().first)
+        let clip = try #require(try database.clips(of: person.id).first)
+        let file = FileManager.default.temporaryDirectory.appending(path: "tagged-clip-\(UUID()).m4a")
+        try clip.audio.write(to: file)
+        let metadata = try await AVURLAsset(url: file).load(.metadata)
+        func value(_ identifier: AVMetadataIdentifier) async throws -> String? {
+            try await AVMetadataItem.metadataItems(from: metadata, filteredByIdentifier: identifier).first?
+                .load(.stringValue)
+        }
+
+        #expect(try await value(.iTunesMetadataEncodingTool) == "TotalRecall \(version)")
+        let comment = try #require(try await value(.iTunesMetadataUserComment))
+        #expect(
+            comment.wholeMatch(
+                of:
+                    /Cut from \/meetings\/15h00-sync\/rec\.m4a, 00:00:\d\d\.\d\d to 00:00:\d\d\.\d\d, the system audio \(right channel\)/
+            ) != nil,
+            "\(comment)"
+        )
+    }
+
+    @Test func saysWhereAClipWasCutFromToTheHundredth() {
+        let rec = ClipOrigin(file: URL(filePath: "/m/rec.m4a"), channel: "your microphone (left channel)")
+        let stream = ClipOrigin(file: nil, channel: "all channels mixed")
+
+        #expect(
+            rec.describe(from: 129.41, seconds: 14.98)
+                == "Cut from /m/rec.m4a, 00:02:09.41 to 00:02:24.39, your microphone (left channel)"
+        )
+        #expect(stream.describe(from: 3_599.995, seconds: 5) == "Cut at 01:00:00.00 to 01:00:05.00, all channels mixed")
     }
 }

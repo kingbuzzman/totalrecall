@@ -35,43 +35,7 @@ private func writeEncodingApplication(_ software: String, into url: URL) {
     }
 }
 
-/// Copies the audio as it is, packet for packet, into a new file with `software` as its encoding tool, then puts that
-/// in place of the old one: about 0.2 s for an hour. macOS cannot add it to the file itself.
+/// Writes `software` as the file's encoding tool (`writeMetadata`).
 private func writeEncodingTool(_ software: String, into url: URL, as fileType: AVFileType) {
-    let copy = url.deletingPathExtension().appendingPathExtension("tagging").appendingPathExtension(url.pathExtension)
-    try? FileManager.default.removeItem(at: copy)
-    do {
-        try waitFor { try await copyAudio(url, to: copy, as: fileType, encodingTool: software) }
-        _ = try FileManager.default.replaceItemAt(url, withItemAt: copy)
-    } catch {
-        try? FileManager.default.removeItem(at: copy)
-    }
-}
-
-private func copyAudio(_ source: URL, to copy: URL, as fileType: AVFileType, encodingTool: String) async throws {
-    let asset = AVURLAsset(url: source)
-    guard let export = AVAssetExportSession(asset: asset, presetName: AVAssetExportPresetPassthrough) else {
-        throw MessageError("cannot copy \(source.lastPathComponent)")
-    }
-    let tool = AVMutableMetadataItem()
-    tool.identifier = .iTunesMetadataEncodingTool
-    tool.value = encodingTool as NSString
-    export.metadata = [tool]
-    try await export.export(to: copy, as: fileType)
-}
-
-/// Runs `work` to the end, holding up the calling thread meanwhile, for code that cannot wait for it otherwise.
-private func waitFor(_ work: @escaping @Sendable () async throws -> Void) throws {
-    let done = DispatchSemaphore(value: 0)
-    let failure = OSAllocatedUnfairLock<(any Error)?>(initialState: nil)
-    Task {
-        do {
-            try await work()
-        } catch {
-            failure.withLock { $0 = error }
-        }
-        done.signal()
-    }
-    done.wait()
-    if let error = failure.withLock({ $0 }) { throw error }
+    try? writeMetadata([(.iTunesMetadataEncodingTool, software)], into: url, as: fileType)
 }

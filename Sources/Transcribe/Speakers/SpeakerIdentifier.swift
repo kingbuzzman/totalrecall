@@ -41,6 +41,8 @@ final class SpeakerIdentifier: @unchecked Sendable {
     /// audio had speech is left out, as it may be the speakers playing it.
     private let speechTimes: SpeechTimes?
     private let otherSpeechTimes: SpeechTimes?
+    /// Where its clips are cut from, written into each (`tagged`).
+    let origin: ClipOrigin?
     let warn: (String) -> Void
     let lock = NSLock()
     /// The last of the audio, at `VoicePrinter.sampleRate`, from `historyStart` in it, and where the next window
@@ -49,6 +51,7 @@ final class SpeakerIdentifier: @unchecked Sendable {
     var historyStart = 0
     private var nextWindow = 0
     var hasWarnedAboutPrints = false
+    var hasWarnedAboutTags = false
     var hasWarned = false
     /// Who talks when, and how far it has been worked out, in seconds; whether the audio has ended.
     var turns = SpeakerTurns()
@@ -85,6 +88,7 @@ final class SpeakerIdentifier: @unchecked Sendable {
         database: SpeakerDatabase? = nil,
         speechTimes: SpeechTimes? = nil,
         otherSpeechTimes: SpeechTimes? = nil,
+        origin: ClipOrigin? = nil,
         warn: @escaping (String) -> Void = { _ in }
     ) throws {
         resampler = try VoiceResampler(sampleRate: sampleRate)
@@ -95,6 +99,7 @@ final class SpeakerIdentifier: @unchecked Sendable {
         self.database = database
         self.speechTimes = speechTimes
         self.otherSpeechTimes = otherSpeechTimes
+        self.origin = origin
         self.warn = warn
         remember {
             heardBefore = try database?.voices() ?? []

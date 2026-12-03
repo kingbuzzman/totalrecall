@@ -1,0 +1,58 @@
+package import AVFoundation
+package import Foundation
+import os
+
+/// Rewrites the MPEG-4 audio file (.m4a, .mp4) at `url` with `metadata`, such as its encoding tool or a comment, its
+/// audio copied as it is, packet for packet, into a new file put in place of the old one, as macOS cannot add metadata
+/// to the file itself: about 0.2 s for an hour. Holds up the calling thread until it is done; the file is left as it was
+/// if this throws.
+package func writeMetadata(
+    _ metadata: [(identifier: AVMetadataIdentifier, value: String)],
+    into url: URL,
+    as fileType: AVFileType
+) throws {
+    let copy = url.deletingPathExtension().appendingPathExtension("tagging").appendingPathExtension(url.pathExtension)
+    try? FileManager.default.removeItem(at: copy)
+    do {
+        try waitFor { try await exportCopy(of: url, to: copy, as: fileType, with: metadata) }
+        _ = try FileManager.default.replaceItemAt(url, withItemAt: copy)
+    } catch {
+        try? FileManager.default.removeItem(at: copy)
+        throw error
+    }
+}
+
+private func exportCopy(
+    of source: URL,
+    to copy: URL,
+    as fileType: AVFileType,
+    with metadata: [(identifier: AVMetadataIdentifier, value: String)]
+) async throws {
+    let asset = AVURLAsset(url: source)
+    guard let export = AVAssetExportSession(asset: asset, presetName: AVAssetExportPresetPassthrough) else {
+        throw MessageError("cannot copy \(source.lastPathComponent)")
+    }
+    export.metadata = metadata.map { identifier, value in
+        let item = AVMutableMetadataItem()
+        item.identifier = identifier
+        item.value = value as NSString
+        return item
+    }
+    try await export.export(to: copy, as: fileType)
+}
+
+/// Runs `work` to the end, holding up the calling thread meanwhile, for code that cannot wait for it otherwise.
+private func waitFor(_ work: @escaping @Sendable () async throws -> Void) throws {
+    let done = DispatchSemaphore(value: 0)
+    let failure = OSAllocatedUnfairLock<(any Error)?>(initialState: nil)
+    Task {
+        do {
+            try await work()
+        } catch {
+            failure.withLock { $0 = error }
+        }
+        done.signal()
+    }
+    done.wait()
+    if let error = failure.withLock({ $0 }) { throw error }
+}

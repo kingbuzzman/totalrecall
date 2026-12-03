@@ -26,6 +26,7 @@ Each release's notes on GitHub come from its section here (see `.github/workflow
 - `speakers move-clip` gives a clip to who it is, or to someone new.
 - Fixed: the speech recognizer and speaker identification heard the call with a glitch every 100 ms; clips saved since sound choppy.
 - Short lines of the call heard on your mic ("Happy to be here") are left out of yours, as longer ones were.
+- Speaker clips say in their metadata which version cut them, and from where: the file, the time, the channel.
 
 ### TotalRecall.app
 

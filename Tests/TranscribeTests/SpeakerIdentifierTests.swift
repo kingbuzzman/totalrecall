@@ -395,7 +395,8 @@ struct SpeakerIdentifierTests {
         segmenter: any SpeakerSegmenting = StandInSegmenter(),
         database: SpeakerDatabase? = nil,
         speechTimes: SpeechTimes? = nil,
-        otherSpeechTimes: SpeechTimes? = nil
+        otherSpeechTimes: SpeechTimes? = nil,
+        origin: ClipOrigin? = nil
     ) throws -> SpeakerIdentifier {
         try SpeakerIdentifier(
             name: "Them",
@@ -405,7 +406,8 @@ struct SpeakerIdentifierTests {
             printer: StandInPrinter(),
             database: database,
             speechTimes: speechTimes,
-            otherSpeechTimes: otherSpeechTimes
+            otherSpeechTimes: otherSpeechTimes,
+            origin: origin
         )
     }
 

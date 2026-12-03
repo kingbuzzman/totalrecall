@@ -9,6 +9,8 @@ import Shared
 struct ClipCollector {
     struct Clip {
         let audio: Data
+        /// Where in the audio it starts, and how long it is, in seconds.
+        let start: Double
         let seconds: Double
         let print: [Float]
     }
@@ -76,12 +78,74 @@ extension SpeakerIdentifier {
         guard !kept.isEmpty else { return }
         do {
             let print = try printer.voicePrint(of: kept.map { frames[$0] })
-            clips.keep(ClipCollector.Clip(audio: try m4a(audio), seconds: seconds, print: print))
+            clips.keep(
+                ClipCollector.Clip(
+                    audio: try m4a(audio),
+                    start: Double(first) / VoicePrinter.sampleRate,
+                    seconds: seconds,
+                    print: print
+                )
+            )
         } catch {
             if !hasWarnedAboutPrints {
                 hasWarnedAboutPrints = true
                 warn("cannot keep a clip of a voice: \(error.localizedDescription)")
             }
+        }
+    }
+}
+
+/// Where clips are cut from, written into each as it is saved (`tagged`), to trace one back to the recording: the file
+/// heard, or, for a stream, the transcript, which is beside the recording; and the channel.
+struct ClipOrigin: Sendable {
+    let file: URL?
+    /// "the system audio (right channel)".
+    let channel: String
+
+    /// "Cut from /…/rec.m4a, 00:02:09.41 to 00:02:24.39, the system audio (right channel)".
+    func describe(from start: Double, seconds: Double) -> String {
+        let place = file.map { "Cut from \($0.path), " } ?? "Cut at "
+        return "\(place)\(Self.time(start)) to \(Self.time(start + seconds)), \(channel)"
+    }
+
+    /// "00:02:09.41".
+    private static func time(_ seconds: Double) -> String {
+        let hundredths = Int((seconds * 100).rounded())
+        let (hours, minutes) = (hundredths / 360_000, hundredths / 6_000 % 60)
+        return String(format: "%02d:%02d:%05.2f", hours, minutes, Double(hundredths % 6_000) / 100)
+    }
+}
+
+extension SpeakerIdentifier {
+    /// A clip's audio with what made it and where it was cut from written into it, as its encoding tool and a comment:
+    /// not shown anywhere, but kept with it, in a clip saved as a file too, for tracing a clip that sounds wrong. As it
+    /// was, and said once, if that fails. Called under the lock.
+    func tagged(_ clip: ClipCollector.Clip) -> Data {
+        let url = FileManager.default.temporaryDirectory.appending(path: "speaker-clip-\(UUID()).m4a")
+        defer { try? FileManager.default.removeItem(at: url) }
+        do {
+            try clip.audio.write(to: url)
+            try writeMetadata(
+                [
+                    (.iTunesMetadataEncodingTool, "TotalRecall \(version)"),
+                    (
+                        .iTunesMetadataUserComment,
+                        (origin ?? ClipOrigin(file: nil, channel: name)).describe(
+                            from: clip.start,
+                            seconds: clip.seconds
+                        )
+                    ),
+                ],
+                into: url,
+                as: .m4a
+            )
+            return try Data(contentsOf: url)
+        } catch {
+            if !hasWarnedAboutTags {
+                hasWarnedAboutTags = true
+                warn("clips are kept without saying where they come from: \(error.localizedDescription)")
+            }
+            return clip.audio
         }
     }
 }

@@ -45,7 +45,9 @@ func transcribe(
         for: source,
         locale: locale,
         separatesSpeakers: separatesSpeakers,
-        voices: voices
+        voices: voices,
+        // The file heard, or, for a stream, the transcript, which is beside the recording.
+        heardFrom: source.file ?? textURL
     )
     output.onTranscribers(transcribers)
     output.names?.use(transcribers)
@@ -104,13 +106,14 @@ private struct Voices {
         }
     }
 
-    /// A speaker's identifier, or nil without the model or when it cannot be made.
+    /// A speaker's identifier, or nil without the model or when it cannot be made. `speechTimes` are when its channel
+    /// had speech, and the other one (see `SpeakerIdentifier`).
     func identifier(
         name: String,
         isYours: Bool,
         sampleRate: Double,
-        speechTimes: SpeechTimes?,
-        otherSpeechTimes: SpeechTimes?
+        speechTimes: (own: SpeechTimes?, other: SpeechTimes?),
+        origin: ClipOrigin
     ) -> SpeakerIdentifier? {
         guard let models else { return nil }
         do {
@@ -121,8 +124,9 @@ private struct Voices {
                 segmenter: try Segmenter(model: models.segmentation),
                 printer: try VoicePrinter(model: models.prints),
                 database: database,
-                speechTimes: speechTimes,
-                otherSpeechTimes: otherSpeechTimes,
+                speechTimes: speechTimes.own,
+                otherSpeechTimes: speechTimes.other,
+                origin: origin,
                 warn: warn
             )
         } catch {
@@ -154,17 +158,27 @@ private func makeTranscribers(
     for source: any AudioSource,
     locale: Locale,
     separatesSpeakers: Bool,
-    voices: Voices
+    voices: Voices,
+    heardFrom file: URL?
 ) async throws -> [SpeakerTranscriber] {
     let systemSpeech = SpeechTimes()
     func transcriber(_ speaker: Speaker?, name: String) async throws -> SpeakerTranscriber {
         let isYours = speaker == .you
+        let channel =
+            switch speaker {
+            case .you: "your microphone (left channel)"
+            case .them: "the system audio (right channel)"
+            case nil: "all channels mixed"
+            }
         let identifier = voices.identifier(
             name: name,
             isYours: isYours,
             sampleRate: source.sampleRate,
-            speechTimes: separatesSpeakers && !isYours ? systemSpeech : nil,
-            otherSpeechTimes: separatesSpeakers && isYours ? systemSpeech : nil
+            speechTimes: (
+                own: separatesSpeakers && !isYours ? systemSpeech : nil,
+                other: separatesSpeakers && isYours ? systemSpeech : nil
+            ),
+            origin: ClipOrigin(file: file, channel: channel)
         )
         return try await SpeakerTranscriber(
             speaker: speaker,
