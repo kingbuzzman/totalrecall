@@ -51,5 +51,18 @@
 - **`transcribe` on a file it can't open** says "The operation couldn't be completed (com.apple.coreaudio.avfaudio
   error 2003334207)"; say that the file doesn't exist, or isn't audio.
 
+- **Release candidate from next/release:** written, untested. `candidate.yml`, run by `integration.yml` once the tests
+  pass on a push to next/release, replaces the one prerelease tagged `rc-next-release` (never Latest) with that run's
+  tarball and app. Check it on the first push: the old candidate and its tag go, the new one carries
+  `VERSION-dev<commit>`. Not for other branches (yet).
+
+- **Updates from the About page:** a "Check for updates" button showing the latest release and the release candidate
+  (GitHub's API, no token: the repo is public), each with Install when its version differs from the running one, so
+  going back from the candidate to Latest works too. Install downloads the zip, checks it against its `.sha256`, unpacks
+  it with `ditto`, re-signs it with "TotalRecall Local" if the keychain has it (same identifier,
+  `local.totalrecall.app`, so macOS keeps the microphone and screen recording permissions; ad hoc otherwise, and macOS
+  asks again), then quits while a detached script swaps the bundle and reopens it. The app only, not the tools in
+  ~/.local/bin. The first signing asks to use the key: Always Allow.
+
 - **Quiet microphone in the 2026-11-13 recording** (−50 dB, the speakers bleeding into it 70 ms late): record a minute
   with `TOTALRECALL_RAW=1` in the same setup to tell the setup from the echo canceller's processing.

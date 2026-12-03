@@ -191,3 +191,11 @@ jobs:
     permissions:
       contents: write # to create the release and its tag
     uses: $/.github/workflows/release.yml
+
+  # Starts only once the tests above pass, and only for a push to next/release.
+  candidate:
+    needs: integration
+    if: github.event_name == 'push' && github.ref == 'refs/heads/next/release'
+    permissions:
+      contents: write # to replace the release candidate and its tag
+    uses: $/.github/workflows/candidate.yml

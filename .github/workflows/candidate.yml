@@ -1,0 +1,77 @@
+name: candidate
+
+# Publishes the build of the latest push to next/release as its release candidate: one prerelease, tagged
+# rc-next-release, which each push replaces, so there is only ever the one. It never runs on its own: the integration
+# workflow runs it as its last job, only after its tests pass on a push to next/release, and it publishes the tarball and
+# app that run built and tested, versioned VERSION-dev<commit>. It is never marked Latest, and release.yml, which looks
+# only for v<VERSION> tags, ignores it. To retry, re-run the integration run's failed jobs.
+on:
+  workflow_call:
+
+# None by default; the job below asks for only what it needs.
+permissions: {}
+
+jobs:
+  candidate:
+    name: candidate
+    permissions:
+      contents: write # to replace the release candidate and its tag
+    # Two runs in a row must not race to delete and create the same release.
+    concurrency:
+      group: candidate
+      cancel-in-progress: false
+    # Nothing is built here, so any runner will do.
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    env:
+      TAG: rc-next-release
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Read the version
+        id: version
+        run: |
+          version=$(tr -d '[:space:]' < VERSION)
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+          echo "build=$version-dev$(git rev-parse --short HEAD)" >> "$GITHUB_OUTPUT"
+
+      - name: Download the tarball and app
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: release
+          path: build
+
+      - name: Check the tarball and app
+        env:
+          VERSION: ${{ steps.version.outputs.version }}
+        run: |
+          cd build
+          shasum -a 256 -c totalrecall-"$VERSION"-macos-*.tar.gz.sha256
+          shasum -a 256 -c TotalRecall-"$VERSION"-macos-*.zip.sha256
+
+      # The old candidate first, then its tag, which deleting the release leaves behind, and which a run that failed
+      # halfway may have left without a release.
+      - name: Delete the old candidate
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          if gh release view "$TAG" > /dev/null 2>&1; then
+            gh release delete "$TAG" --cleanup-tag --yes
+          fi
+          if gh api "repos/$GITHUB_REPOSITORY/git/refs/tags/$TAG" > /dev/null 2>&1; then
+            gh api --method DELETE "repos/$GITHUB_REPOSITORY/git/refs/tags/$TAG"
+          fi
+
+      - name: Create the candidate
+        env:
+          GH_TOKEN: ${{ github.token }}
+          VERSION: ${{ steps.version.outputs.version }}
+          BUILD: ${{ steps.version.outputs.build }}
+        run: |
+          gh release create "$TAG" build/totalrecall-"$VERSION"-macos-*.tar.gz* \
+            build/TotalRecall-"$VERSION"-macos-*.zip* \
+            --target "$GITHUB_SHA" --prerelease --latest=false \
+            --title "totalrecall $BUILD (release candidate)" \
+            --notes "The latest build of next/release, from $GITHUB_SHA. Replaced by every push to next/release."
