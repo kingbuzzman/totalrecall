@@ -8,6 +8,10 @@ Each release's notes on GitHub come from its section here (see `.github/workflow
 
 - Fixed: with Google Meet, your side could stay almost silent for many minutes; the mic now moves to voice processing within about half a minute.
 
+### transcribe
+
+- Fixed: everyone in the room on your microphone was "You"; only you are now, and the others are people of their own (`Mic A`, `Mic B`, … until remembered).
+
 ### TotalRecall.app
 
 - Assistant (Settings › Assistant, off by default): a small floating window says what the call is about and what you could say next, via `claude` or `cursor-agent`; a flash model answers live, a careful one corrects it.

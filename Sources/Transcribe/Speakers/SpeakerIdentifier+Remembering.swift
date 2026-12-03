@@ -64,8 +64,7 @@ extension SpeakerIdentifier {
 
     /// Names the speaker the transcript calls `label`, as whoever is listening tells who they are while the call goes
     /// on: their lines go by `name` from then on, and once it is over, they are whoever goes by it (see `conclude`).
-    /// Not "You", which on your microphone is everyone not recognized. False if nobody goes by `label`, or the call is
-    /// over.
+    /// Not "You", who is remembered as you. False if nobody goes by `label`, or the call is over.
     func name(_ label: String, as name: String) -> Bool {
         guard label != Speaker.you.rawValue, !name.isEmpty else { return false }
         return lock.withLock {
@@ -116,10 +115,12 @@ extension SpeakerIdentifier {
                 finalNames[speaker] =
                     if let given = named[speaker] ?? voice?.name {
                         given
-                    } else if speaker == you || voice?.isYou == true || isYours && voice == nil {
+                    } else if speaker == you || voice?.isYou == true {
                         Speaker.you.rawValue
+                    } else if let voice {
+                        "\(name) \(voice.person)"
                     } else {
-                        "\(name) \(voice.map { String($0.person) } ?? Self.letter(speaker))"
+                        "\(letteredName) \(Self.letter(speaker))"
                     }
             }
         }

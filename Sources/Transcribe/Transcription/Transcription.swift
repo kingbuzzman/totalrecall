@@ -75,7 +75,7 @@ func transcribe(
 }
 
 /// With --identify-speakers, people are told apart by voice: on the right channel, or the one mixed channel, and on
-/// your microphone, where everyone is you. It is an extra: whatever goes wrong with it is reported, and the transcript
+/// your microphone, where whoever is not you is someone of their own. It is an extra: whatever goes wrong with it is reported, and the transcript
 /// goes on without it.
 private struct Voices {
     /// The voice print model and the who-talks-when one.

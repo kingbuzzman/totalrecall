@@ -83,10 +83,12 @@ extension SpeakerIdentifier {
         }
         if speaker == you { return Speaker.you.rawValue }
         guard database != nil else { return "\(name) \(speaker)" }
-        // Someone not recognized on your microphone is you, as far as anyone knows, rather than someone else: a voice
-        // of yours that sounds different for a while, as AirPods do after a pause, is not taken for someone else's.
-        return isYours ? Speaker.you.rawValue : "\(name) \(Self.letter(speaker))"
+        return "\(letteredName) \(Self.letter(speaker))"
     }
+
+    /// What someone not remembered goes by, before their letter: on your microphone "Mic", so they are not taken for
+    /// the other channel's "Them A", someone else.
+    var letteredName: String { isYours ? "Mic" : name }
 
     /// A, B, …, Z, AA, AB, …: someone not remembered, by their number in this call.
     static func letter(_ number: Int) -> String {

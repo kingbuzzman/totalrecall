@@ -10,8 +10,9 @@ import Shared
 ///
 /// With a database, someone heard on an earlier call is recognized as them, by their name or number ("Them 3"), and
 /// once the call is over, everyone else who said words, and has a clip of them alone, is remembered (see
-/// `SpeakerIdentifier+Remembering`). Until then they go by a letter ("Them A"); without a database, by their number in
-/// this call. On your microphone, whoever is not recognized as someone else is you. Audio comes in through `append` and
+/// `SpeakerIdentifier+Remembering`). Until then they go by a letter ("Them A", "Mic A" on your microphone); without a
+/// database, by their number in this call. On your microphone, only whoever is you (`you`) is "You": others in the
+/// room are people of their own. Audio comes in through `append` and
 /// `finish` from one task while the transcribers ask who said what from theirs, so what it has worked out, and the
 /// database, are guarded by a lock.
 final class SpeakerIdentifier: @unchecked Sendable {

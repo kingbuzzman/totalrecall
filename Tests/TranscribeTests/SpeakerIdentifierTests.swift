@@ -288,14 +288,30 @@ struct SpeakerIdentifierTests {
         #expect(label(from: 26, to: 34, by: identifier) == ["Them 2"])
     }
 
-    @Test func takesAVoiceOnYourMicrophoneNotRecognizedForYours() throws {
+    @Test func takesAVoiceOnYourMicrophoneNotRecognizedAsYouForSomeoneElse() throws {
         let database = try SpeakerDatabase(url: temporaryDatabase())
         _ = try database.markAsYou(try database.addPerson(print: StandInPrinter.print(of: 3), prints: 10).id)
         let identifier = try makeIdentifier(isYours: true, database: database)
 
         feed(voice(1, seconds: 12), to: identifier)
 
-        #expect(label(from: 2, to: 6, by: identifier) == ["You"])
+        #expect(label(from: 2, to: 6, by: identifier) == ["Mic A"])
+    }
+
+    @Test func tellsApartEveryoneInTheRoomOnYourMicrophone() throws {
+        let database = try SpeakerDatabase(url: temporaryDatabase())
+        let identifier = try makeIdentifier(isYours: true, database: database)
+
+        feed(voice(1, seconds: 24) + voice(2, seconds: 12) + voice(3, seconds: 12), to: identifier)
+        identifier.finish()
+
+        #expect(label(from: 2, to: 10, by: identifier) == ["You"])
+        #expect(label(from: 26, to: 34, by: identifier) == ["Mic B"])
+        #expect(label(from: 38, to: 46, by: identifier) == ["Mic C"])
+        identifier.conclude()
+        let others = [label(from: 26, to: 34, by: identifier), label(from: 38, to: 46, by: identifier)]
+        #expect(!others.contains(["You"]))
+        #expect(others[0] != others[1])
     }
 
     @Test func remembersYouOnceItIsClearWhoYouAre() throws {
