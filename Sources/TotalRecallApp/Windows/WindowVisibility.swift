@@ -31,7 +31,9 @@ private struct VisibilityWatcher: NSViewRepresentable {
 
         var action: (Bool) -> Void
         private var observers: [any NSObjectProtocol] = []
-        private var isVisible: Bool?
+        /// Whether the window was last said to be visible, once it has been said at all.
+        private var hasReported = false
+        private var isVisible = false
 
         init(action: @escaping (Bool) -> Void) {
             self.action = action
@@ -59,7 +61,8 @@ private struct VisibilityWatcher: NSViewRepresentable {
         private func report(isClosing: Bool) {
             let visible =
                 !isClosing && window.map { $0.isVisible && $0.occlusionState.contains(.visible) } ?? false
-            guard visible != isVisible else { return }
+            guard !hasReported || visible != isVisible else { return }
+            hasReported = true
             isVisible = visible
             action(visible)
         }

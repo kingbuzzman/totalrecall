@@ -97,10 +97,10 @@ struct EchoGraph: View {
     private func drawMarks(in context: GraphicsContext, size: CGSize) {
         let span = Self.loudest - Self.quietest
         for level in Self.marks {
-            let y = size.height * CGFloat(1 - (level - Self.quietest) / span)
+            let top = size.height * CGFloat(1 - (level - Self.quietest) / span)
             var line = Path()
-            line.move(to: CGPoint(x: 0, y: y))
-            line.addLine(to: CGPoint(x: size.width, y: y))
+            line.move(to: CGPoint(x: 0, y: top))
+            line.addLine(to: CGPoint(x: size.width, y: top))
             context.stroke(
                 line,
                 with: .color(.secondary.opacity(0.22)),
@@ -108,7 +108,7 @@ struct EchoGraph: View {
             )
             context.draw(
                 Text("\(Int(level)) dB").font(.system(size: 9, weight: .medium)).foregroundStyle(.tertiary),
-                at: CGPoint(x: 6, y: y - 2),
+                at: CGPoint(x: 6, y: top - 2),
                 anchor: .bottomLeading
             )
         }
@@ -166,12 +166,12 @@ private struct Plot {
         var runs: [[CGPoint]] = [[]]
         for (index, level) in levels.enumerated() {
             let age = Double(levels.count - 1 - index) * step + shift - late
-            let x = size.width * (1 - age / seconds)
-            guard level > floor, x >= -2, x <= size.width + 2 else {
-                if runs[runs.count - 1].count > 0 { runs.append([]) }
+            let left = size.width * (1 - age / seconds)
+            guard level > floor, left >= -2, left <= size.width + 2 else {
+                if !runs[runs.count - 1].isEmpty { runs.append([]) }
                 continue
             }
-            runs[runs.count - 1].append(CGPoint(x: x, y: y(level)))
+            runs[runs.count - 1].append(CGPoint(x: left, y: y(level)))
         }
         return runs.filter { $0.count > 1 }
     }

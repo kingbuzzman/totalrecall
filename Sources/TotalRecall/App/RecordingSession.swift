@@ -263,25 +263,6 @@ package final class RecordingSession {
         say("Saved \(output.url.path)")
     }
 
-    /// Stops the captures, on the capture queue; false if they have not stopped within `seconds`.
-    private func stopCaptures(waitingAtMost seconds: Double) -> Bool {
-        nonisolated(unsafe) let session = self  // used on the capture queue, as the rest of the captures are
-        let stopped = DispatchSemaphore(value: 0)
-        captureQueue.async {
-            session.capturesAreStopped = true
-            session.captureTimer.cancel()
-            session.stopWatchingDevices()
-            session.microphoneCapture?.stop()
-            session.systemCapture.stop()
-            stopped.signal()
-        }
-        return stopped.wait(timeout: .now() + seconds) == .success
-    }
-
-    private func removePartialRecording() {
-        if let output = destination.file { try? FileManager.default.removeItem(at: output.partialURL) }
-    }
-
     /// Starts the recording at the moment it tells the user so. Runs on the writer queue.
     private func beginRecording() {
         hasStarted = true
@@ -331,5 +312,27 @@ package final class RecordingSession {
         guard !isOutputClosed else { return }
         isOutputClosed = true
         onOutputClosed?()
+    }
+}
+
+/// Stopping what is left of the captures, and of the recording.
+extension RecordingSession {
+    /// Stops the captures, on the capture queue; false if they have not stopped within `seconds`.
+    private func stopCaptures(waitingAtMost seconds: Double) -> Bool {
+        nonisolated(unsafe) let session = self  // used on the capture queue, as the rest of the captures are
+        let stopped = DispatchSemaphore(value: 0)
+        captureQueue.async {
+            session.capturesAreStopped = true
+            session.captureTimer.cancel()
+            session.stopWatchingDevices()
+            session.microphoneCapture?.stop()
+            session.systemCapture.stop()
+            stopped.signal()
+        }
+        return stopped.wait(timeout: .now() + seconds) == .success
+    }
+
+    private func removePartialRecording() {
+        if let output = destination.file { try? FileManager.default.removeItem(at: output.partialURL) }
     }
 }
