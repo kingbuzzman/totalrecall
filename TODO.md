@@ -32,9 +32,6 @@
   (`sameVoice`, `samePerson`, `soundAlike`, `clipLimit`) are split across both, which let recognizing (0.45) drift
   looser than merging (0.35). Move them into one type both call; keep the cap and the per-caller rules as parameters.
 
-- **Speaker identification on your microphone:** decide whether to keep it. It's for a mic shared with someone in the
-  room; without it, your mic is always "You", and it uses less CPU.
-
 - **CPU and memory:** identifying speakers costs about 2.2% of a core live, both channels, and 200 MB, on top of
   transcribing; aim for under 1%. Nearly all of it is the segmentation model's LSTMs on the CPU (they don't run on the
   Neural Engine; voice prints do). Levers, each to benchmark: the model in 16 bits (about 30% less CPU, 0.3% of frames

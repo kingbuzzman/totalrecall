@@ -68,8 +68,8 @@ extension AppModel {
         shown.isFinished && shown.file != nil && voiceSearch.map { $0.stage == .needsOthers } ?? true
     }
 
-    /// Whether `label` is someone who can be named as the transcript goes on: not "You", on your microphone everyone
-    /// not recognized, nor the plain "Them" and "Speaker" of a transcript that tells no one apart.
+    /// Whether `label` is someone who can be named as the transcript goes on: not "You", nor the plain "Them" and
+    /// "Speaker" of a transcript that tells no one apart.
     func canName(_ label: String) -> Bool {
         namesAsItGoes && !["", "You", "Them", "Speaker"].contains(label)
     }
@@ -122,7 +122,8 @@ extension AppModel {
     // MARK: - Changing the file
 
     /// Opens a transcript's text file in the window, in place of the latest recording's, to change who said its lines.
-    /// Lines of "You", or of whoever is remembered as you, are yours.
+    /// Lines of "You", of whoever is remembered as you, or of someone not remembered on your microphone ("Mic A"), are
+    /// yours.
     func openTranscript(_ url: URL) {
         let text: String
         do {
@@ -140,7 +141,7 @@ extension AppModel {
                 time: line.time,
                 speaker: line.speaker,
                 text: line.text,
-                heardOn: yours.contains(line.speaker) ? .you : .them
+                heardOn: yours.contains(line.speaker) || line.speaker.hasPrefix("Mic ") ? .you : .them
             )
         }
         liveText = ""

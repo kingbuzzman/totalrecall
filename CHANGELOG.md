@@ -4,24 +4,6 @@ Each release's notes on GitHub come from its section here (see `.github/workflow
 
 ## Unreleased
 
-### totalrecall
-
-- Fixed: with Google Meet, your side could stay almost silent for many minutes; the mic now moves to voice processing within about half a minute.
-
-### transcribe
-
-- Fixed: everyone in the room on your microphone was "You"; only you are now, and the others are people of their own (`Mic A`, `Mic B`, … until remembered).
-
-### TotalRecall.app
-
-- Assistant (Settings › Assistant, off by default): a small floating window says what the call is about and what you could say next, via `claude` or `cursor-agent`; a flash model answers live, a careful one corrects it.
-- Assistant: its clock button lists what the call has been about, as it went; drag it anywhere, from where Settings › Assistant › Window says it opens.
-- Assistant: how visible it is while not in use is set in Settings › Assistant › Window.
-- Assistant: each model is tried once as you leave its field in Settings › Assistant, which says which version it is, or why it failed.
-- Assistant: a model is a version (`claude-sonnet-5-5`) or a family's latest (`sonnet`), typed or picked from a list.
-- Assistant: it answers in the call's language; what the topic and replies say is editable in Settings › Assistant.
-- Assistant: it changes less, to be read: replies once a sentence ends, each shown whole for at least 10 s, still under the pointer, the topic in the same words; each is a setting in Settings › Assistant › Updates.
-
 ## 0.8.0
 
 ### totalrecall
@@ -30,6 +12,7 @@ Each release's notes on GitHub come from its section here (see `.github/workflow
 - Fixed: saving could hang when ffmpeg stopped reading; after 30 s it now converts the partial recording instead.
 - Fixed: with the raw debug recording on, a failure writing it lost that stretch of the recording too.
 - Fixed: `scripts/record-meetings` skipped a meeting after a crash; it now records into `rec-2`, and retries if totalrecall fails.
+- Fixed: with Google Meet, your side could stay almost silent for many minutes; the mic now moves to voice processing within about half a minute.
 - Echo cancelling tunes itself to the room: it tries settings side by side and keeps the one that removes the most echo.
 - Recordings say which version made them ("encoding application"), in .m4a, .caf and the formats ffmpeg writes.
 
@@ -37,6 +20,7 @@ Each release's notes on GitHub come from its section here (see `.github/workflow
 
 - Fixed: someone taken for a known person once kept being taken for them; their clips must now agree too.
 - Fixed: identifying speakers could fold you into someone who sounded like you, who then became "You".
+- Fixed: everyone in the room on your microphone was "You"; only you are now, and the others are people of their own (`Mic A`, `Mic B`, … until remembered).
 - `speakers move-clip` gives a clip to who it is, or to someone new.
 
 ### TotalRecall.app
@@ -51,6 +35,13 @@ Each release's notes on GitHub come from its section here (see `.github/workflow
 - The names offered include the meeting's guests on the calendar.
 - Transcript lines are selected whole; ⌘C copies them.
 - Settings › Recording › Echo graphs the call and your mic live, before and after echo removal; tune it by hand there.
+- Assistant (Settings › Assistant, off by default): a small floating window says what the call is about and what you could say next, via `claude` or `cursor-agent`; a flash model answers live, a careful one corrects it.
+- Assistant: its clock button lists what the call has been about, as it went; drag it anywhere, from where Settings › Assistant › Window says it opens.
+- Assistant: how visible it is while not in use is set in Settings › Assistant › Window.
+- Assistant: each model is tried once as you leave its field in Settings › Assistant, which says which version it is, or why it failed.
+- Assistant: a model is a version (`claude-sonnet-5-5`) or a family's latest (`sonnet`), typed or picked from a list.
+- Assistant: it answers in the call's language; what the topic and replies say is editable in Settings › Assistant.
+- Assistant: it changes less, to be read: replies once a sentence ends, each shown whole for at least 10 s, still under the pointer, the topic in the same words; each is a setting in Settings › Assistant › Updates.
 
 ## 0.7.0
 
