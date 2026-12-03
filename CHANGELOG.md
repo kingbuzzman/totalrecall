@@ -31,6 +31,8 @@ Each release's notes on GitHub come from its section here (see `.github/workflow
 - Opening the Mac more than 5 minutes into a meeting asks whether to record it (Record Now, until it ends) instead of recording it.
 - Fixed: a recording that started silent lost the You/Them split, so its transcript had unlabeled lines.
 - People: a clip's menu moves it to who it is, or to a new person.
+- People: named and unnamed in tabs of their own, by name A–Z or Z–A, those with a clip to check first.
+- Settings: as tall as you drag it, the same for every tab, and kept for next time.
 - Transcript window: right-click lines to change who said them, in transcript.txt too; Open… does it for older ones.
 - While recording, name a speaker from the right-click menu; when the call ends, they're saved under that name.
 - Find More Lines in This Voice sorts a speaker's lines by voice, for two people given one name.

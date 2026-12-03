@@ -214,8 +214,6 @@ struct AssistantSettings: View {
             .disabled(!isOn)
         }
         .formStyle(.grouped)
-        // Taller than a laptop's screen in full: it opens shorter, scrolls, and is as tall as the window is made.
-        .frame(minHeight: 320, idealHeight: 620, maxHeight: .infinity)
     }
 }
 

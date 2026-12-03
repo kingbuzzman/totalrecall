@@ -49,6 +49,9 @@ struct TotalRecallApp: App {
                 .showsAppInDock()
                 .focusedWhenOpened(as: MenuContent.settingsWindow)
         }
+        // From the content's smallest size to its largest: as wide as the content, always; as tall as it is made, from
+        // `SettingsView.minimumHeight` up, the same for every tab (see `SettingsView`).
+        .windowResizability(.contentSize)
     }
 }
 

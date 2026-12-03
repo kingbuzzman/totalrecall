@@ -99,7 +99,6 @@ struct CalendarSettings: View {
             }
         }
         .formStyle(.grouped)
-        .frame(minHeight: 260, maxHeight: 560)
     }
 
     private var accounts: [String] {

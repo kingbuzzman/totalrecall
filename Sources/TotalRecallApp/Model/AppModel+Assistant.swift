@@ -9,6 +9,8 @@ extension AppModel {
     /// a second as its slider moves.
     func settingsChanged(_ notification: Notification) {
         let key = notification.userInfo?[SettingsFile.changedKey] as? String
+        // How tall Settings is changes nothing else.
+        guard key != AppSettings.Key.settingsHeight else { return }
         if key?.hasPrefix("assistant") != true { readCalendar() }
         assistant.settingsChanged(isRecording: isRecording)
     }

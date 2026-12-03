@@ -1,4 +1,5 @@
 import AVFoundation
+import AppSupport
 import Foundation
 import Observation
 import Shared
@@ -11,7 +12,7 @@ import os
 @MainActor @Observable
 final class People {
     /// Someone, with what the tab shows of them.
-    struct Entry: Identifiable {
+    struct Entry: ListedPerson {
         let person: SpeakerDatabase.Person
         let voices: [SpeakerDatabase.Voice]
         let clips: Int
@@ -23,6 +24,10 @@ final class People {
 
         /// Their name, or "You", or the number transcripts call them by.
         var name: String { person.name ?? (person.isYou ? "You" : "Them \(person.id)") }
+
+        var isNamed: Bool { person.name != nil || person.isYou }
+
+        var hasOddClips: Bool { !oddClips.isEmpty }
 
         /// How long they have been heard, all their voices together.
         var heardSeconds: Double {

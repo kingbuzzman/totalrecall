@@ -61,7 +61,6 @@ struct RecordingSettings: View {
             EchoSettings()
         }
         .formStyle(.grouped)
-        .fixedSize(horizontal: false, vertical: true)
         .onAppear { microphones = InputDevice.all().map(\.name) }
     }
 }

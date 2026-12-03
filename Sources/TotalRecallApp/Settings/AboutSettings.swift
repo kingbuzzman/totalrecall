@@ -5,6 +5,13 @@ import SwiftUI
 /// The version, and the credit the speaker models' licenses ask for.
 struct AboutSettings: View {
     var body: some View {
+        // Scrolls in a window made shorter than it.
+        ScrollView {
+            content
+        }
+    }
+
+    private var content: some View {
         VStack(spacing: 10) {
             Image(nsImage: NSApp.applicationIconImage)
                 .resizable()

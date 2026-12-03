@@ -45,6 +45,7 @@ enum AppSettings {
         static let assistantHoldSeconds = "assistantHoldSeconds"
         static let assistantHoldsWhileRead = "assistantHoldsWhileRead"
         static let assistantKeepsTopic = "assistantKeepsTopic"
+        static let settingsHeight = "settingsHeight"
     }
 
     /// How echo cancelling is tuned: automatically, unless set by hand in Settings › Recording to how late the
