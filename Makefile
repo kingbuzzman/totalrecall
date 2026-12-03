@@ -1,14 +1,16 @@
 PREFIX ?= $(HOME)/.local
 VERSION := $(shell cat VERSION)
-# What the tools report: VERSION as is with FINAL=1, which the integration workflow sets only when building what
-# release.yml will publish; VERSION-dev<commit> in any other CI build; VERSION-devYYYYMMDD.HHMMSS, the local time of the
-# build, anywhere else.
+# What the tools report, and what the files they write say made them: VERSION as is with FINAL=1, which the integration
+# workflow sets only when building what release.yml will publish; VERSION-dev<commit> in any other CI build, which is
+# that commit as it is; VERSION-dev<commit>.YYYYMMDD.HHMMSS anywhere else, the commit it was built from and the local time
+# of the build, which may hold changes not committed yet: so a recording, or a speaker's clip, can be traced to the code
+# that made it.
 ifeq ($(FINAL),1)
 BUILD_VERSION := $(VERSION)
 else ifeq ($(CI),true)
 BUILD_VERSION := $(VERSION)-dev$(shell git rev-parse --short HEAD)
 else
-BUILD_VERSION := $(VERSION)-dev$(shell date +%Y%m%d.%H%M%S)
+BUILD_VERSION := $(VERSION)-dev$(shell git rev-parse --short HEAD).$(shell date +%Y%m%d.%H%M%S)
 endif
 ARCH := $(shell uname -m)
 # Everything a build makes goes in BUILD, so make clean deletes just that: the tools (bin), SwiftPM's builds (swiftpm and

@@ -25,9 +25,10 @@ like the tools, as `local.totalrecall.app`, so macOS keeps its permissions acros
 
 The tools are a Swift package (`Package.swift`) built through `make`, which first downloads and compiles
 [speexdsp](https://speex.org/) (echo cancellation) for the package to link into totalrecall, so the binary needs nothing
-installed, and embeds each tool's `Info.plist` with the version from `VERSION` as `<VERSION>-devYYYYMMDD.HHMMSS`, the
-local time of the build; a CI build reports `<VERSION>-dev<commit>`, and only a release build (`make FINAL=1`) reports
-`VERSION` as is. Make sure `~/.local/bin` is on your `PATH`. Everything a build makes goes in `build/`, which `make
+installed, and embeds each tool's `Info.plist` with the version from `VERSION` as `<VERSION>-dev<commit>.YYYYMMDD.HHMMSS`,
+the commit it was built from and the local time of the build, which may hold changes not committed yet; a CI build
+reports `<VERSION>-dev<commit>`, that commit as it is, and only a release build (`make FINAL=1`) reports `VERSION` as is.
+Recordings and speakers' clips say which version made them, in their metadata. Make sure `~/.local/bin` is on your `PATH`. Everything a build makes goes in `build/`, which `make
 clean` deletes.
 
 `make` also builds the speaker models `transcribe --identify-speakers` uses into `transcribe`: each Core ML package's
