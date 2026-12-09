@@ -41,11 +41,13 @@ private func exportCopy(
     try await export.export(to: copy, as: fileType)
 }
 
-/// Runs `work` to the end, holding up the calling thread meanwhile, for code that cannot wait for it otherwise.
+/// Runs `work` to the end, holding up the calling thread meanwhile, for code that cannot wait for it otherwise. The work
+/// runs on a queue of its own, not Swift's cooperative threads: the calling thread may be one of those, and when every one
+/// of them is held up so, as with as many callers as the Mac has cores, work that needed one would never run.
 private func waitFor(_ work: @escaping @Sendable () async throws -> Void) throws {
     let done = DispatchSemaphore(value: 0)
     let failure = OSAllocatedUnfairLock<(any Error)?>(initialState: nil)
-    Task {
+    Task(executorPreference: QueueExecutor.shared) {
         do {
             try await work()
         } catch {
@@ -55,4 +57,15 @@ private func waitFor(_ work: @escaping @Sendable () async throws -> Void) throws
     }
     done.wait()
     if let error = failure.withLock({ $0 }) { throw error }
+}
+
+/// Runs tasks' jobs on a dispatch queue of its own, so they go on while every cooperative thread is held up.
+private final class QueueExecutor: TaskExecutor {
+    static let shared = QueueExecutor()
+    private let queue = DispatchQueue(label: "AudioMetadata.waitFor", attributes: .concurrent)
+
+    func enqueue(_ job: consuming ExecutorJob) {
+        let job = UnownedJob(job)
+        queue.async { job.runSynchronously(on: self.asUnownedTaskExecutor()) }
+    }
 }
