@@ -8,6 +8,8 @@ import unittest
 from pathlib import Path
 
 SCRIPT = Path(__file__).resolve().parents[2] / "scripts" / "test-timeouts"
+# How many tests the script expects to run at once: as many as this Mac has cores.
+WIDTH = os.cpu_count() or 1
 
 # A stand-in for `swift test`: plays the steps of the scenario file it is given into the event stream, then exits with
 # its status. It writes its process ID next to the scenario, to tell it was stopped. A "relayed" scenario is played as
@@ -77,6 +79,34 @@ class TestTimeoutsTests(unittest.TestCase):
         )
         self.assertEqual(result.returncode, 1)
         self.assertIn("timed out: Probe.cases(n:) [2]", result.stderr)
+
+    def test_counts_no_time_while_more_tests_are_running_than_run_at_once(self):
+        busy = [f"Probe.busy{n}()" for n in range(WIDTH)]
+        result = run_tests(
+            ["open", *started_run(*[test(name, tags=[".timeout10s"]) for name in busy], test("Probe.queued()")),
+             *[started(name) for name in busy], started("Probe.queued()"), 2,
+             *[ended(name) for name in busy], ended("Probe.queued()")]
+        )
+        self.assertEqual(result.returncode, 0, result.stderr)
+
+    def test_counts_a_tests_time_from_when_no_more_are_running_than_run_at_once(self):
+        busy = [f"Probe.busy{n}()" for n in range(WIDTH)]
+        result = run_tests(
+            ["open", *started_run(*[test(name, tags=[".timeout10s"]) for name in busy], test("Probe.hangs()")),
+             *[started(name) for name in busy], started("Probe.hangs()"), 2, *[ended(name) for name in busy], 60]
+        )
+        self.assertEqual(result.returncode, 1)
+        self.assertIn("timed out: Probe.hangs()", result.stderr)
+        self.assertFalse(is_running(result.stand_in))
+
+    def test_stops_the_tests_when_none_starts_or_ends_while_more_are_running_than_run_at_once(self):
+        stuck = [f"Probe.stuck{n}()" for n in range(WIDTH + 1)]
+        result = run_tests(
+            ["open", *started_run(*[test(name) for name in stuck]), *[started(name) for name in stuck], 60]
+        )
+        self.assertEqual(result.returncode, 1)
+        self.assertIn("stuck: no test started or ended", result.stderr)
+        self.assertFalse(is_running(result.stand_in))
 
     def test_follows_one_test_process_after_another(self):
         result = run_tests(

@@ -11,7 +11,8 @@ stops a run whose tests hold up every thread, as a deadlock does, which Swift Te
 minutes only, can't. swift test hands each test bundle's process a stream file of its own, and copies it into the one
 asked for only once that process has ended, too late to tell a test is stuck: so it follows those files as they are
 written instead, found in the test processes' arguments. It runs no more tests at once than the Mac has cores, so that a test's time counts from when it
-runs rather than from when it was queued behind the others.
+runs rather than from when it was queued behind the others; where Swift Testing says more started anyway, it counts
+no test's time until no more are running, and calls the tests stuck only once none starts or ends for too long.
 
 It fails as loudly when it can't keep the time limits, rather than letting the tests run unwatched: when no test run
 shows up in the stream, the stream is another version than it reads, or a timeout tag doesn't read as one.
@@ -72,15 +73,25 @@ def limit(record, default_seconds):
 
 
 class Running:
-    """The tests the stream says are running, and since when, on this script's clock."""
+    """The tests the stream says are running, and since when, on this script's clock.
 
-    def __init__(self, default_seconds):
+    Swift Testing can say more tests started than run at once, some of them only queued for a thread, as Xcode 27's
+    does, which takes no heed of the parallelization width. So while more are running than `width`, no test's time
+    counts; once no more are, each test's time counts from then, or from its start if later. While more are, the tests
+    are stuck when none starts or ends for as long as the longest limit among them.
+    """
+
+    def __init__(self, default_seconds, width):
         self.default_seconds = default_seconds
+        self.width = width
         self.tests = {}
         self.suites = set()
         # (test ID, case ID or None) -> (since, the case's name or None)
         self.running = {}
         self.runs = 0
+        # When more tests were last running than run at once, and when a test last started or ended.
+        self.crowded_at = None
+        self.changed_at = None
         # What is left of a line not written whole yet, by the stream it came from.
         self.pending = {}
 
@@ -123,20 +134,45 @@ class Running:
         if is_case and not case:
             raise StreamError(f"{kind} for {test_id} doesn't say which case")
         key = (test_id, case["id"] if case else None)
+        if self.crowded():
+            self.crowded_at = now
         if kind.endswith("Started"):
             self.running[key] = (now, case.get("displayName") if case else None)
         else:
             self.running.pop(key, None)
+        if self.crowded():
+            self.crowded_at = now
+        self.changed_at = now
+
+    def crowded(self):
+        return len(self.running) > self.width
 
     def describe(self, key, now):
-        """A running test, as "Suite/test() [case] (File.swift:12)"; how long it has run; and its limit."""
+        """A running test, as "Suite/test() [case] (File.swift:12)"; how long its time has counted; and its limit."""
         test = self.tests[key[0]]
         since, case = self.running[key]
         name = f"{test.name} [{case}]" if case is not None else test.name
-        return f"{name} ({test.place})", now - since, test.seconds
+        return f"{name} ({test.place})", now - self.counted_since(since), test.seconds
+
+    def counted_since(self, since):
+        return since if self.crowded_at is None else max(since, self.crowded_at)
 
     def overdue(self, now):
-        return [key for key, (since, _) in self.running.items() if now - since > self.tests[key[0]].seconds]
+        if self.crowded():
+            return []
+        return [
+            key
+            for key, (since, _) in self.running.items()
+            if now - self.counted_since(since) > self.tests[key[0]].seconds
+        ]
+
+    def stalled(self, now):
+        """How long no test has started or ended, while more are running than run at once and that is past every
+        running test's limit; None otherwise."""
+        if not self.crowded():
+            return None
+        quiet = now - self.changed_at
+        return quiet if quiet > max(self.tests[key[0]].seconds for key in self.running) else None
 
 
 class BundleStreams:
@@ -188,6 +224,7 @@ def run(command, seconds):
         os.mkfifo(stream)
         # Open for writing too, so it never reads an end of the stream: each test process writes to it in turn.
         descriptor = os.open(stream, os.O_RDWR | os.O_NONBLOCK)
+        width = os.cpu_count() or 1
         try:
             process = subprocess.Popen(
                 command
@@ -197,12 +234,12 @@ def run(command, seconds):
                     "--event-stream-version",
                     str(STREAM_VERSION),
                     "--experimental-maximum-parallelization-width",
-                    str(os.cpu_count() or 1),
+                    str(width),
                 ]
             )
             bundles = BundleStreams(process.pid, stream)
             try:
-                return watch(process, descriptor, bundles, Running(seconds), directory)
+                return watch(process, descriptor, bundles, Running(seconds, width), directory)
             finally:
                 bundles.close()
         finally:
@@ -228,6 +265,9 @@ def watch(process, descriptor, bundles, running, directory):
             overdue = running.overdue(now)
             if overdue:
                 return timed_out(process, running, overdue, now, directory)
+            quiet = running.stalled(now)
+            if quiet is not None:
+                return stalled(process, running, quiet, now, directory)
             if exited and not readable:
                 break
     except StreamError as error:
@@ -257,6 +297,21 @@ def timed_out(process, running, overdue, now, directory):
         f"{NAME}: if it needs longer, tag it, or its suite, with a longer limit, such as .timeout60s",
         file=sys.stderr,
     )
+    return sample_and_stop(process, directory)
+
+
+def stalled(process, running, quiet, now, directory):
+    loud(
+        f"stuck: no test started or ended for {quiet:.1f} s, past the limit of every one of the {len(running.running)} "
+        f"running, more than the {running.width} that run at once"
+    )
+    for key, (since, _) in running.running.items():
+        name, _, seconds = running.describe(key, now)
+        print(f"{NAME}: still running: {name}, started {now - since:.1f} s ago, limit {seconds} s", file=sys.stderr)
+    return sample_and_stop(process, directory)
+
+
+def sample_and_stop(process, directory):
     processes = [process.pid] + descendants(process.pid)
     for pid in test_processes(processes):
         print_sample(pid, directory)
