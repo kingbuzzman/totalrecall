@@ -10,12 +10,23 @@ from pathlib import Path
 SCRIPT = Path(__file__).resolve().parents[2] / "scripts" / "test-timeouts"
 
 # A stand-in for `swift test`: plays the steps of the scenario file it is given into the event stream, then exits with
-# its status. It writes its process ID next to the scenario, to tell it was stopped.
+# its status. It writes its process ID next to the scenario, to tell it was stopped. A "relayed" scenario is played as
+# swift test runs a test bundle: by a test process of its own, into a file of its own, copied into the stream asked for
+# only once that process has ended.
 STAND_IN = """
-import json, os, sys, time
+import json, os, subprocess, sys, time
 scenario_path = sys.argv[1]
 scenario = json.load(open(scenario_path))
 path = sys.argv[sys.argv.index("--event-stream-output-path") + 1]
+if scenario.get("relayed") and "TEST_PROCESS" not in os.environ:
+    own = os.path.join(os.path.dirname(scenario_path), "event-stream-0-Probe.jsonl")
+    subprocess.run(
+        [sys.executable, sys.argv[0], scenario_path, "--event-stream-output-path", own],
+        env={**os.environ, "TEST_PROCESS": "1"},
+    )
+    with open(path, "w") as stream:
+        stream.write(open(own).read())
+    sys.exit(scenario.get("exit", 0))
 open(scenario_path + ".pid", "w").write(str(os.getpid()))
 stream = None
 for step in scenario["steps"]:
@@ -75,6 +86,18 @@ class TestTimeoutsTests(unittest.TestCase):
         self.assertEqual(result.returncode, 1)
         self.assertIn("timed out: Second.hangs()", result.stderr)
 
+    def test_stops_a_test_running_past_its_limit_in_a_test_process_of_swift_tests(self):
+        result = run_tests(["open", *started_run(test("Probe.hangs()")), started("Probe.hangs()"), 60], relayed=True)
+        self.assertEqual(result.returncode, 1)
+        self.assertIn("timed out: Probe.hangs()", result.stderr)
+        self.assertFalse(is_running(result.stand_in))
+
+    def test_reads_what_swift_test_copies_from_a_test_process_once(self):
+        result = run_tests(
+            ["open", *started_run(test("Probe.quick()")), *ran("Probe.quick()"), 2, "close"], exit=3, relayed=True
+        )
+        self.assertEqual(result.returncode, 3, result.stderr)
+
     def test_fails_when_no_test_run_shows_up_in_the_stream(self):
         result = run_tests([])
         self.assertNotEqual(result.returncode, 0)
@@ -94,14 +117,15 @@ class TestTimeoutsTests(unittest.TestCase):
         self.assertIn("is tagged .timeout1m, which isn't a timeout", result.stderr)
 
 
-def run_tests(steps, exit=0):
-    """Runs the script on the stand-in playing `steps`, with a limit of 1 s a test; the result has its process ID."""
+def run_tests(steps, exit=0, relayed=False):
+    """Runs the script on the stand-in playing `steps`, with a limit of 1 s a test; the result has the process ID of
+    the one playing them."""
     with tempfile.TemporaryDirectory() as directory:
         directory = Path(directory)
         stand_in = directory / "swift-test.py"
         stand_in.write_text(STAND_IN)
         scenario = directory / "scenario.json"
-        scenario.write_text(json.dumps({"steps": steps, "exit": exit}))
+        scenario.write_text(json.dumps({"steps": steps, "exit": exit, "relayed": relayed}))
         result = subprocess.run(
             [str(SCRIPT), "--seconds", "1", sys.executable, str(stand_in), str(scenario)],
             capture_output=True,

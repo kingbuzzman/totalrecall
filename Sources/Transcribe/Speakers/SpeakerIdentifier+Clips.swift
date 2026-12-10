@@ -8,7 +8,7 @@ import Shared
 /// audio is still kept, and kept, with their print, for whoever they turn out to be once it is over.
 struct ClipCollector {
     struct Clip {
-        let audio: Data
+        var audio: Data
         /// Where in the audio it starts, and how long it is, in seconds.
         let start: Double
         let seconds: Double
@@ -31,6 +31,11 @@ struct ClipCollector {
         clips.append(clip)
         clips.sort { $0.seconds > $1.seconds }
         if clips.count > Self.mostClips { clips.removeLast() }
+    }
+
+    /// Puts `audio` in place of each clip's, in turn, such as with what made it written into it (`tagClips`).
+    mutating func replaceAudio(with audio: [Data]) {
+        for (index, audio) in zip(clips.indices, audio) { clips[index].audio = audio }
     }
 }
 
@@ -95,8 +100,8 @@ extension SpeakerIdentifier {
     }
 }
 
-/// Where clips are cut from, written into each as it is saved (`tagged`), to trace one back to the recording: the file
-/// heard, or, for a stream, the transcript, which is beside the recording; and the channel.
+/// Where clips are cut from, written into each before it is saved (`tagClips`), to trace one back to the recording: the
+/// file heard, or, for a stream, the transcript, which is beside the recording; and the channel.
 struct ClipOrigin: Sendable {
     let file: URL?
     /// "the system audio (right channel)".
@@ -117,15 +122,24 @@ struct ClipOrigin: Sendable {
 }
 
 extension SpeakerIdentifier {
-    /// A clip's audio with what made it and where it was cut from written into it, as its encoding tool and a comment:
-    /// not shown anywhere, but kept with it, in a clip saved as a file too, for tracing a clip that sounds wrong. As it
-    /// was, and said once, if that fails. Called under the lock.
-    func tagged(_ clip: ClipCollector.Clip) -> Data {
+    /// Writes into each clip kept what made it and where it was cut from, as its encoding tool and a comment: not shown
+    /// anywhere, but kept with it, in a clip saved as a file too, for tracing a clip that sounds wrong. Once the audio
+    /// has ended, before `conclude` saves them, which holds the lock, and so cannot wait for AVFoundation.
+    func tagClips() async {
+        let kept = lock.withLock { clips.clips }
+        var audio: [Data] = []
+        for clip in kept { audio.append(await tagged(clip)) }
+        lock.withLock { clips.replaceAudio(with: audio) }
+    }
+
+    /// A clip's audio with what made it and where it was cut from written into it; as it was, and said once, if that
+    /// fails.
+    private func tagged(_ clip: ClipCollector.Clip) async -> Data {
         let url = FileManager.default.temporaryDirectory.appending(path: "speaker-clip-\(UUID()).m4a")
         defer { try? FileManager.default.removeItem(at: url) }
         do {
             try clip.audio.write(to: url)
-            try writeMetadata(
+            try await writeMetadata(
                 [
                     (.iTunesMetadataEncodingTool, "TotalRecall \(version)"),
                     (
@@ -141,10 +155,11 @@ extension SpeakerIdentifier {
             )
             return try Data(contentsOf: url)
         } catch {
-            if !hasWarnedAboutTags {
-                hasWarnedAboutTags = true
-                warn("clips are kept without saying where they come from: \(error.localizedDescription)")
+            let isFirst = lock.withLock {
+                defer { hasWarnedAboutTags = true }
+                return !hasWarnedAboutTags
             }
+            if isFirst { warn("clips are kept without saying where they come from: \(error.localizedDescription)") }
             return clip.audio
         }
     }

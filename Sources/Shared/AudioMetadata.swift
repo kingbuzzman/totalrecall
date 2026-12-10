@@ -5,16 +5,26 @@ import os
 /// Rewrites the MPEG-4 audio file (.m4a, .mp4) at `url` with `metadata`, such as its encoding tool or a comment, its
 /// audio copied as it is, packet for packet, into a new file put in place of the old one, as macOS cannot add metadata
 /// to the file itself: about 0.2 s for an hour. Holds up the calling thread until it is done; the file is left as it was
-/// if this throws.
+/// if this throws. Not for async code, which awaits the other one: AVFoundation exports on threads of the same pool,
+/// so as many callers held up at once as the Mac has cores leave it none, and none of them ever goes on.
 package func writeMetadata(
     _ metadata: [(identifier: AVMetadataIdentifier, value: String)],
     into url: URL,
     as fileType: AVFileType
 ) throws {
+    try waitFor { try await writeMetadata(metadata, into: url, as: fileType) }
+}
+
+/// `writeMetadata`, awaited rather than holding up the calling thread.
+package func writeMetadata(
+    _ metadata: [(identifier: AVMetadataIdentifier, value: String)],
+    into url: URL,
+    as fileType: AVFileType
+) async throws {
     let copy = url.deletingPathExtension().appendingPathExtension("tagging").appendingPathExtension(url.pathExtension)
     try? FileManager.default.removeItem(at: copy)
     do {
-        try waitFor { try await exportCopy(of: url, to: copy, as: fileType, with: metadata) }
+        try await exportCopy(of: url, to: copy, as: fileType, with: metadata)
         _ = try FileManager.default.replaceItemAt(url, withItemAt: copy)
     } catch {
         try? FileManager.default.removeItem(at: copy)

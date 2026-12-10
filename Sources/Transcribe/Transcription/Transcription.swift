@@ -62,6 +62,7 @@ func transcribe(
     try textFile?.close()
     let identifiers = transcribers.compactMap(\.identifier)
     guard !identifiers.isEmpty, !output.isAbandoned() else { return }
+    for identifier in identifiers { await identifier.tagClips() }
     for identifier in identifiers { identifier.conclude() }
     // Before the transcript is written again: who turns out to be someone else goes by who they are in it.
     let merges = voices.tidyUp(report: output.report)

@@ -210,7 +210,7 @@ extension SpeakerIdentifier {
                 ?? database.addPerson(print: center, prints: prints)
         }
         guard let id = voice?.id else { return nil }
-        for clip in clips { try database.addClip(tagged(clip), seconds: clip.seconds, print: clip.print, to: id) }
+        for clip in clips { try database.addClip(clip.audio, seconds: clip.seconds, print: clip.print, to: id) }
         return try database.voice(id)
     }
 

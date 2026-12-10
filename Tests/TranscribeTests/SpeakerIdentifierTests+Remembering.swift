@@ -97,6 +97,7 @@ extension SpeakerIdentifierTests {
         feed(voice(1, seconds: 24), to: identifier)
         say(from: 0, to: 24, to: identifier)
         identifier.finish()
+        await identifier.tagClips()
         identifier.conclude()
 
         let person = try #require(try database.people().first)

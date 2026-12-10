@@ -41,7 +41,7 @@ final class SpeakerIdentifier: @unchecked Sendable {
     /// audio had speech is left out, as it may be the speakers playing it.
     private let speechTimes: SpeechTimes?
     private let otherSpeechTimes: SpeechTimes?
-    /// Where its clips are cut from, written into each (`tagged`).
+    /// Where its clips are cut from, written into each (`tagClips`).
     let origin: ClipOrigin?
     let warn: (String) -> Void
     let lock = NSLock()
