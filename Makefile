@@ -161,7 +161,8 @@ $(RELEASE_APP): $(APP)
 	cd $(dir $@) && shasum -a 256 $(notdir $@) > $(notdir $@).sha256
 
 # Unit and end-to-end tests, the latter against the release builds; run a subset with: make test TESTS=RecorderTests
-# Tests that need the BlackHole test devices are skipped without them, except on CI.
+# Tests that need the BlackHole test devices, ffmpeg or speech recognition fail without them; only on GitHub's
+# machines are the tests that transcribe skipped.
 # MallocScribble overwrites memory the moment it is freed, so whatever is still read after, such as weights Core ML
 # reads when it plans a model again, comes out wrong in the tests rather than now and then in a long recording.
 test: $(TOOLS) $(SPEEXDSP)/lib/libspeexdsp.a $(if $(TESTS),,test-scripts)

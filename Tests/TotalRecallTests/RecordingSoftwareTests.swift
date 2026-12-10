@@ -62,8 +62,8 @@ struct RecordingSoftwareTests {
         }
     }
 
-    @Test(.enabled(if: FFmpeg.isInstalled, "needs ffmpeg"))
-    func ffmpegWritesWhatRecordedTheFormatsItEncodes() throws {
+    @Test func ffmpegWritesWhatRecordedTheFormatsItEncodes() throws {
+        try FFmpeg.require()
         try withTemporaryDirectory { directory in
             let converted = OutputFile(path: directory.appending(path: "converted.mp3").path)
             try writeTone(to: converted.partialURL)

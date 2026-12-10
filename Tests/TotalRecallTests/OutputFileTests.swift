@@ -122,8 +122,8 @@ struct OutputFileTests {
         }
     }
 
-    @Test(.enabled(if: FFmpeg.isInstalled, "needs ffmpeg"))
-    func convertsOtherFormatsWithFFmpeg() throws {
+    @Test func convertsOtherFormatsWithFFmpeg() throws {
+        try FFmpeg.require()
         try withTemporaryDirectory { directory in
             let output = OutputFile(path: directory.appendingPathComponent("out.mp3").path)
             try writePartialRecording(for: output)
@@ -149,8 +149,8 @@ struct OutputFileTests {
         }
     }
 
-    @Test(.enabled(if: FFmpeg.isInstalled, "needs ffmpeg"))
-    func keepsThePartialRecordingWhenFFmpegFails() throws {
+    @Test func keepsThePartialRecordingWhenFFmpegFails() throws {
+        try FFmpeg.require()
         try withTemporaryDirectory { directory in
             let output = OutputFile(path: directory.appendingPathComponent("out.not-a-format").path)
             try writePartialRecording(for: output)
@@ -179,7 +179,12 @@ extension AVAudioFile {
 }
 
 enum FFmpeg {
-    static let isInstalled: Bool = {
+    /// Fails the test without ffmpeg, which CI installs on GitHub's machines and checks for on ours.
+    static func require() throws {
+        try #require(isInstalled, "needs ffmpeg: brew install ffmpeg")
+    }
+
+    private static let isInstalled: Bool = {
         let process = Process()
         process.executableURL = URL(fileURLWithPath: "/usr/bin/env")
         process.arguments = ["ffmpeg", "-version"]

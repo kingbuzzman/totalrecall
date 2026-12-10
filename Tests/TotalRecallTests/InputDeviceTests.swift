@@ -4,7 +4,6 @@ import Testing
 @testable import TotalRecall
 
 /// These read the Mac's real input devices, which need no permission.
-@Suite(.enabled(if: InputDevice.systemInput() != nil, "needs an input device"))
 struct InputDeviceTests {
     @Test func listsTheSystemInputAmongTheInputDevices() throws {
         let systemInput = try #require(InputDevice.systemInput())

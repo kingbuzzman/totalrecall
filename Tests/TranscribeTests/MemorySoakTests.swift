@@ -23,7 +23,7 @@ struct MemorySoakTests {
 
     @Test(
         .enabled(if: minutes != nil, "set TRANSCRIBE_SOAK_MINUTES to run it"),
-        .enabled("needs on-device speech recognition") { await speechRecognitionIsAvailable() },
+        .needsSpeechRecognition,
         arguments: [false, true]
     )
     func givesBackTheMemoryOfALongTranscriptOnceItIsDone(identifiesSpeakers: Bool) async throws {

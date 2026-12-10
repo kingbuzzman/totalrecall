@@ -45,6 +45,7 @@ final class AudioRig: @unchecked Sendable {
         guard isInstalled else {
             throw AudioLabError(
                 "missing the test devices; install them with: brew install --cask blackhole-2ch blackhole-16ch blackhole-64ch"
+                    + " (or brew reinstall them), then load them with: sudo killall coreaudiod"
             )
         }
         AudioDevices.removeFakeMicrophones()
@@ -134,14 +135,4 @@ struct AudioRigTrait: SuiteTrait, TestTrait, TestScoping {
 
 extension Trait where Self == AudioRigTrait {
     static var audioRig: Self { AudioRigTrait() }
-}
-
-extension Trait where Self == ConditionTrait {
-    /// Skips the tests without the test devices, except on CI, where they fail instead.
-    static var needsAudioRig: Self {
-        .enabled(
-            if: AudioRig.isInstalled || TestEnvironment.isCI,
-            "needs the BlackHole test devices: brew install --cask blackhole-2ch blackhole-16ch blackhole-64ch"
-        )
-    }
 }

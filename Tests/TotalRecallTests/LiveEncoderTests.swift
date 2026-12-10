@@ -28,8 +28,8 @@ struct LiveEncoderTests {
         }
     }
 
-    @Test(.enabled(if: FFmpeg.isInstalled, "needs ffmpeg"))
-    func encodesWithFFmpegWhatMacOSCannot() throws {
+    @Test func encodesWithFFmpegWhatMacOSCannot() throws {
+        try FFmpeg.require()
         try withTemporaryDirectory { directory in
             let output = OutputFile(path: directory.appending(path: "out.mp3").path)
             let encoder = try #require(LiveEncoder.start(for: output))

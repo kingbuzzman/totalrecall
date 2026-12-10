@@ -355,10 +355,12 @@ func speechRecognitionIsAvailable() async -> Bool {
 }
 
 extension Trait where Self == ConditionTrait {
-    /// Skips the tests that transcribe on a Mac without on-device speech recognition, such as CI's virtual machines.
+    /// Skips the tests that transcribe on GitHub's machines, which have no on-device speech recognition; on a Mac
+    /// without it they fail.
     static var needsSpeechRecognition: Self {
-        .enabled("needs on-device speech recognition, which this Mac does not have") {
-            await speechRecognitionIsAvailable()
+        .enabled("needs on-device speech recognition, which GitHub's machines do not have") {
+            guard TestEnvironment.isGitHubHosted else { return true }
+            return await speechRecognitionIsAvailable()
         }
     }
 }

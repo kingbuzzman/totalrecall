@@ -116,11 +116,15 @@ and `make lint` to check it. `make lint` also checks the GitHub workflows for se
 ## Testing
 
 ```sh
-make test                          # everything; the recording tests need the devices below
+make test                          # everything, a 2-minute drift test included; needs what is below
 make test TESTS=RecorderTests      # a subset (a swift test --filter)
-LONG=1 make test                   # adds a 2-minute drift test
 make coverage                      # the same tests on a build instrumented for coverage
 ```
+
+No test is skipped for what this Mac lacks: without the test devices below, ffmpeg (`brew install ffmpeg`), or on-device
+speech recognition, the tests that need them fail and say what to install. Only on GitHub's machines, which have no
+speech recognition, are the tests that transcribe skipped; see [CI on a real Mac](#ci-on-a-real-mac). The memory soak
+test, which only measures, runs only given `TRANSCRIBE_SOAK_MINUTES` (see `Tests/TranscribeTests/MemorySoakTests.swift`).
 
 The tests use [Swift Testing](https://developer.apple.com/documentation/testing) and live in `Tests/`:
 
@@ -139,7 +143,7 @@ locally and on headless CI machines:
 brew install --cask blackhole-2ch blackhole-16ch blackhole-64ch
 ```
 
-Without them those tests are skipped, except on CI, where they fail. `Tests/AudioLab` creates fake microphones, each a
+Without them those tests fail. `Tests/AudioLab` creates fake microphones, each a
 temporary aggregate device wrapping a BlackHole device that the tests play a click track into. Every click track, the
 speakers' included, plays from a process of its own (`Tests/AudioLabPlayer`): totalrecall's system-audio tap, which
 records what every process plays, lost the speakers' clicks when they all played from the test process. Fake mics can
@@ -153,8 +157,7 @@ the test devices and restores them afterwards. Recordings and logs are kept in `
 
 `make coverage` builds the tools and the tests once with coverage instrumentation, runs the tests with the end-to-end
 ones on those builds, prints line coverage per file, writes an HTML report to `build/coverage/html`, and fails if
-coverage drops below `COVERAGE_MIN` percent (75, set in the `Makefile`). Without the test devices the coverage is partial,
-and the minimum is not checked.
+coverage drops below `COVERAGE_MIN` percent (75, set in the `Makefile`).
 
 CI (`.github/workflows/integration.yml`) runs `make test` and `make coverage` on GitHub's macOS runners, shows the
 coverage in the job summary, and uploads the HTML report and the recordings. There,

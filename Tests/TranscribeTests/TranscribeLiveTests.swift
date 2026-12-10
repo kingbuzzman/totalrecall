@@ -9,7 +9,7 @@ import os
 
 /// The live transcript the app shows, of a recording streamed through a pipe, as it records it.
 struct TranscribeLiveTests {
-    @Test(.enabled("needs on-device speech recognition") { await speechRecognitionIsAvailable() })
+    @Test(.needsSpeechRecognition)
     func transcribesAStreamIntoTheTextFileAndHandsOnEachLine() async throws {
         let speech = try await SystemVoice.samples(saying: "Good morning everyone, thanks for joining the call.")
         let pipe = Pipe()
@@ -46,7 +46,7 @@ struct TranscribeLiveTests {
 
     /// Before anyone joins, the recording is digital silence on both channels, longer than the split is listened for;
     /// it is still you and them.
-    @Test(.enabled("needs on-device speech recognition") { await speechRecognitionIsAvailable() })
+    @Test(.needsSpeechRecognition)
     func keepsYouAndThemApartAfterASilentStart() async throws {
         let speech = try await SystemVoice.samples(saying: "Good morning everyone, thanks for joining the call.")
         let silence = [Float](repeating: 0, count: Int(48_000 * (maxSpeakerDetectionSeconds + 1)))
@@ -82,7 +82,7 @@ struct TranscribeLiveTests {
         #expect(heard.allSatisfy { $0.wholeMatch(of: /\[\d{2}:\d{2}:\d{2}\] Them: .*/) != nil }, "\(heard)")
     }
 
-    @Test(.enabled("needs on-device speech recognition") { await speechRecognitionIsAvailable() })
+    @Test(.needsSpeechRecognition)
     func startsOverInTheLanguageSwitchedToAndGoesOnLive() async throws {
         let first = try await SystemVoice.samples(saying: "Good morning everyone, thanks for joining the call.")
         let second = try await SystemVoice.samples(saying: "Let's talk about the budget for next year.")
@@ -206,5 +206,16 @@ struct TranscribeLiveTests {
         try write(second)
         try write([Float](repeating: 0, count: 96_000))
         try recorder.stop()
+    }
+}
+
+extension Trait where Self == ConditionTrait {
+    /// Skips a test that transcribes on GitHub's machines, which have no on-device speech recognition; on a Mac
+    /// without it, it fails.
+    static var needsSpeechRecognition: Self {
+        .enabled("needs on-device speech recognition, which GitHub's machines do not have") {
+            guard ProcessInfo.processInfo.environment["RUNNER_ENVIRONMENT"] == "github-hosted" else { return true }
+            return await speechRecognitionIsAvailable()
+        }
     }
 }

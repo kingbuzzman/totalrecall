@@ -17,6 +17,10 @@ enum TestEnvironment {
 
     static let isCI = ProcessInfo.processInfo.environment["CI"] == "true"
 
+    /// Whether this is one of GitHub's machines, which lack what a Mac has, such as on-device speech recognition; the
+    /// only place a test may be skipped for what the machine lacks.
+    static let isGitHubHosted = ProcessInfo.processInfo.environment["RUNNER_ENVIRONMENT"] == "github-hosted"
+
     /// Whether the binaries are built as the final version (`make FINAL=1`), as for a release.
     static let isFinal = ProcessInfo.processInfo.environment["FINAL"] == "1"
 
