@@ -19,12 +19,21 @@ if [ "$(uname -m)" != arm64 ]; then
 fi
 
 devices=$(system_profiler SPAudioDataType)
-for device in "BlackHole 2ch" "BlackHole 16ch" "BlackHole 64ch"; do
-    if ! grep -q "$device:" <<<"$devices"; then
-        echo "warning: no $device, so the builds sent here fail;" \
-            "brew install --cask blackhole-2ch blackhole-16ch blackhole-64ch" >&2
+absent="" unloaded=""
+for channels in 2ch 16ch 64ch; do
+    if grep -q "BlackHole $channels:" <<<"$devices"; then continue; fi
+    if [ -d "/Library/Audio/Plug-Ins/HAL/BlackHole$channels.driver" ]; then
+        unloaded="$unloaded BlackHole $channels,"
+    else
+        absent="$absent blackhole-$channels"
     fi
 done
+if [ -n "$absent" ]; then
+    echo "warning: missing test devices, so the builds sent here fail; brew reinstall --cask$absent" >&2
+fi
+if [ -n "$unloaded" ]; then
+    echo "warning:${unloaded%,} installed but not loaded, so the builds sent here fail; sudo killall coreaudiod" >&2
+fi
 for tool in pipx ffmpeg; do
     if ! command -v "$tool" >/dev/null; then
         echo "warning: no $tool, so the builds sent here fail; brew install $tool" >&2

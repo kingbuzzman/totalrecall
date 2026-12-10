@@ -156,12 +156,23 @@ jobs:
             fi
           done
           devices=$(system_profiler SPAudioDataType)
-          for device in "BlackHole 2ch" "BlackHole 16ch" "BlackHole 64ch"; do
-            if ! grep -q "$device:" <<<"$devices"; then
-              echo "::error::This Mac has no $device: brew install --cask blackhole-2ch blackhole-16ch blackhole-64ch"
-              missing=1
+          absent="" unloaded=""
+          for channels in 2ch 16ch 64ch; do
+            if grep -q "BlackHole $channels:" <<<"$devices"; then continue; fi
+            if [ -d "/Library/Audio/Plug-Ins/HAL/BlackHole$channels.driver" ]; then
+              unloaded="$unloaded BlackHole $channels,"
+            else
+              absent="$absent blackhole-$channels"
             fi
           done
+          if [ -n "$absent" ]; then
+            echo "::error::This Mac is missing test devices: brew reinstall --cask$absent"
+            missing=1
+          fi
+          if [ -n "$unloaded" ]; then
+            echo "::error::This Mac has${unloaded%,} installed but not loaded: sudo killall coreaudiod"
+            missing=1
+          fi
           exit "$missing"
 
       # The newest released Xcode on the image, not its default, which lags behind; betas are left out.
