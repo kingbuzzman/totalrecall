@@ -50,6 +50,8 @@ jobs:
         with:
           pattern: "*-macos-*"
           merge-multiple: true
+          # Otherwise the app's zip, uploaded as it is, is unzipped here, leaving TotalRecall.app instead of it.
+          skip-decompress: true
           path: build
 
       - name: Check the tarball and app
