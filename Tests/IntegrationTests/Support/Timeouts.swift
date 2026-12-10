@@ -5,6 +5,6 @@ import Testing
 extension Tag {
     /// A recording test on CI: up to three attempts (`RetriedOnCI`) of up to about 16 s each.
     @Tag static var timeout60s: Self
-    /// Three attempts of a two-minute recording.
-    @Tag static var timeout400s: Self
+    /// Three attempts of a two-minute recording, about 140 s each with the rig and the checks.
+    @Tag static var timeout450s: Self
 }

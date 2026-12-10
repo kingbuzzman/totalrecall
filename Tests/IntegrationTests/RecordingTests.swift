@@ -3,7 +3,9 @@ import Foundation
 import Shared
 import Testing
 
-/// totalrecall against fake microphones and speakers, checked by the click tracks it records.
+/// totalrecall against fake microphones and speakers, checked by the click tracks it records. Tests that do not check
+/// following the system input name their mic with `--mic`: a device that joins mid-test and becomes the system input,
+/// such as AirPods switching over from a phone, would otherwise take over the recording.
 @Suite(.serialized, .retriedOnCI, .audioRig, .tags(.timeout60s))
 struct RecordingTests {
     var rig: AudioRig { AudioRig.current! }
@@ -11,7 +13,9 @@ struct RecordingTests {
     @Test func recordsTheMicLeftAndSystemAudioRightInSync() async throws {
         let recording = try await TotalRecallProcess.record(
             to: TestEnvironment.result("baseline.wav"),
-            "--no-echo-cancellation"
+            "--no-echo-cancellation",
+            "--mic",
+            rig.micA.name
         )
         try await Task.sleep(for: .seconds(6))
         expectSaved(await recording.stop(), recording)
@@ -61,7 +65,9 @@ struct RecordingTests {
     @Test func keepsRecordingThroughSampleRateChanges() async throws {
         let recording = try await TotalRecallProcess.record(
             to: TestEnvironment.result("rate-change.wav"),
-            "--no-echo-cancellation"
+            "--no-echo-cancellation",
+            "--mic",
+            rig.micA.name
         )
         try await Task.sleep(for: .seconds(2))
         try await AudioDevices.setSampleRate(44_100, of: rig.micA.name)
@@ -135,11 +141,17 @@ struct RecordingTests {
 
         let raw = try await TotalRecallProcess.record(
             to: TestEnvironment.result("echo-raw.wav"),
-            "--no-echo-cancellation"
+            "--no-echo-cancellation",
+            "--mic",
+            echoMic.name
         )
         try await Task.sleep(for: .seconds(6))
         expectSaved(await raw.stop(), raw)
-        let cancelled = try await TotalRecallProcess.record(to: TestEnvironment.result("echo-cancelled.wav"))
+        let cancelled = try await TotalRecallProcess.record(
+            to: TestEnvironment.result("echo-cancelled.wav"),
+            "--mic",
+            echoMic.name
+        )
         try await Task.sleep(for: .seconds(6))
         expectSaved(await cancelled.stop(), cancelled)
 
@@ -156,7 +168,9 @@ struct RecordingTests {
         let recording = try await TotalRecallProcess.record(
             to: TestEnvironment.result("mixed.wav"),
             "--no-echo-cancellation",
-            "--no-speaker-isolation"
+            "--no-speaker-isolation",
+            "--mic",
+            rig.micA.name
         )
         try await Task.sleep(for: .seconds(4))
         expectSaved(await recording.stop(), recording)
@@ -181,7 +195,12 @@ struct RecordingTests {
     @Test(arguments: [SIGINT, SIGTERM, SIGHUP])
     func savesOnEveryStopSignal(_ stopSignal: Int32) async throws {
         let output = TestEnvironment.result("signal-\(stopSignal).wav")
-        let recording = try await TotalRecallProcess.record(to: output, "--no-echo-cancellation")
+        let recording = try await TotalRecallProcess.record(
+            to: output,
+            "--no-echo-cancellation",
+            "--mic",
+            rig.micA.name
+        )
         try await Task.sleep(for: .seconds(2))
         expectSaved(await recording.stop(stopSignal), recording)
 
@@ -191,7 +210,12 @@ struct RecordingTests {
 
     @Test func keepsTheRecordingSoFarWhenKilled() async throws {
         let output = TestEnvironment.result("killed.wav")
-        let recording = try await TotalRecallProcess.record(to: output, "--no-echo-cancellation")
+        let recording = try await TotalRecallProcess.record(
+            to: output,
+            "--no-echo-cancellation",
+            "--mic",
+            rig.micA.name
+        )
         try await Task.sleep(for: .seconds(2.5))
         #expect(await recording.stop(SIGKILL) == SIGKILL)
 
@@ -207,7 +231,9 @@ struct RecordingTests {
     func writesTheFormatOfTheExtension(fileExtension: String, codec: String) async throws {
         let recording = try await TotalRecallProcess.record(
             to: TestEnvironment.result("format.\(fileExtension)"),
-            "--no-echo-cancellation"
+            "--no-echo-cancellation",
+            "--mic",
+            rig.micA.name
         )
         try await Task.sleep(for: .seconds(2.5))
         expectSaved(await recording.stop(), recording)
@@ -223,7 +249,9 @@ struct RecordingTests {
         let streaming = try await TotalRecallProcess.stream(
             to: pipe,
             logTo: TestEnvironment.result("stream.log"),
-            "--no-echo-cancellation"
+            "--no-echo-cancellation",
+            "--mic",
+            rig.micA.name
         )
         async let received = pipe.fileHandleForReading.readAll()
         try await Task.sleep(for: .seconds(4))
@@ -246,7 +274,9 @@ struct RecordingTests {
         let pipe = Pipe()
         let streaming = try await TotalRecallProcess.stream(
             to: pipe,
-            logTo: TestEnvironment.result("stream-closed.log")
+            logTo: TestEnvironment.result("stream-closed.log"),
+            "--mic",
+            rig.micA.name
         )
         try await Task.sleep(for: .seconds(1))
         try pipe.fileHandleForReading.close()
@@ -260,7 +290,9 @@ struct RecordingTests {
         let recording = try await TotalRecallProcess.recordAndStream(
             to: TestEnvironment.result("stream-and-file.wav"),
             pipe: pipe,
-            "--no-echo-cancellation"
+            "--no-echo-cancellation",
+            "--mic",
+            rig.micA.name
         )
         async let received = pipe.fileHandleForReading.readAll()
         try await Task.sleep(for: .seconds(4))
@@ -282,7 +314,9 @@ struct RecordingTests {
         let recording = try await TotalRecallProcess.recordAndStream(
             to: TestEnvironment.result("stream-closed-file.wav"),
             pipe: pipe,
-            "--no-echo-cancellation"
+            "--no-echo-cancellation",
+            "--mic",
+            rig.micA.name
         )
         try await Task.sleep(for: .seconds(1))
         try pipe.fileHandleForReading.close()
@@ -295,17 +329,26 @@ struct RecordingTests {
         expectNoLostAudio(file.clicks(on: .left, pitches: [Pitch.micA], skipStart: 0.5, skipEnd: 0.3), atLeast: 35)
     }
 
-    @Test(.tags(.timeout400s))
+    /// On GitHub's machines, which stall every audio stream now and then (see `RetriedOnCI`), two minutes almost always
+    /// hold a stall, so there it checks the sync and that the mic was recorded throughout, but not that no click was lost.
+    @Test(.tags(.timeout450s))
     func staysInSyncOverTwoMinutes() async throws {
         let recording = try await TotalRecallProcess.record(
             to: TestEnvironment.result("long.wav"),
-            "--no-echo-cancellation"
+            "--no-echo-cancellation",
+            "--mic",
+            rig.micA.name
         )
         try await Task.sleep(for: .seconds(120))
         expectSaved(await recording.stop(), recording)
 
         let file = try Recording(contentsOf: recording.output)
-        expectNoLostAudio(file.clicks(on: .left, pitches: [Pitch.micA], skipStart: 0.5, skipEnd: 0.3))
+        let mic = file.clicks(on: .left, pitches: [Pitch.micA], skipStart: 0.5, skipEnd: 0.3)
+        if TestEnvironment.isGitHubHosted {
+            #expect(mic.count >= 1_150, "\(mic)")
+        } else {
+            expectNoLostAudio(mic)
+        }
         let sync = try file.sync(leftPitches: [Pitch.micA], rightPitch: Pitch.system)
         #expect(sync.driftMilliseconds <= 20, "\(sync)")
         #expect(file.duration >= 119)

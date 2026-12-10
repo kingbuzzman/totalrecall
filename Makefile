@@ -169,9 +169,10 @@ test: $(TOOLS) $(SPEEXDSP)/lib/libspeexdsp.a $(if $(TESTS),,test-scripts)
 	$(STRICT) swift build $(SWIFTPM) --build-tests
 	MallocScribble=1 $(UNBUFFERED) $(TIMED) swift test $(SWIFTPM) --skip-build $(if $(TESTS),--filter '$(TESTS)') </dev/null
 
-# The tests of scripts/, such as record-meetings, with stand-ins for the tools it runs.
+# The tests of scripts/, such as record-meetings, with stand-ins for the tools it runs. Silent unless one fails: the
+# scripts and the stand-ins print as they would for real, which says nothing when the tests pass.
 test-scripts:
-	python3 -m unittest discover --start-directory Tests/Scripts
+	@output=$$(python3 -m unittest discover --start-directory Tests/Scripts 2>&1) || { echo "$$output"; exit 1; }
 
 # The tests again, on the build instrumented for coverage; fails below COVERAGE_MIN. Takes TESTS like make test.
 coverage: coverage-build $(if $(TESTS),,test-scripts)
