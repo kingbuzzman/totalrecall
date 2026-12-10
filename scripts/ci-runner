@@ -25,9 +25,11 @@ for device in "BlackHole 2ch" "BlackHole 16ch" "BlackHole 64ch"; do
             "brew install --cask blackhole-2ch blackhole-16ch blackhole-64ch" >&2
     fi
 done
-if ! command -v ffmpeg >/dev/null; then
-    echo "warning: no ffmpeg, so the builds sent here fail; brew install ffmpeg" >&2
-fi
+for tool in pipx ffmpeg; do
+    if ! command -v "$tool" >/dev/null; then
+        echo "warning: no $tool, so the builds sent here fail; brew install $tool" >&2
+    fi
+done
 
 saved=$(gh secret list --repo "$repo" --json name,updatedAt \
     --jq '.[] | select(.name == "RUNNER_STATUS_TOKEN") | .updatedAt')

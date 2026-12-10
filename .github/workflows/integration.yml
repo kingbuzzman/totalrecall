@@ -143,6 +143,27 @@ jobs:
             git clean -ffdx --exclude=/build/
           fi
 
+      # What GitHub's machines come with or get below, all at once, before anything runs: installing them takes sudo,
+      # which nobody is there to type on the Mac of ours.
+      - name: Check the tools and test audio devices
+        if: runner.environment != 'github-hosted'
+        run: |
+          missing=0
+          for tool in pipx ffmpeg; do
+            if ! command -v "$tool" > /dev/null; then
+              echo "::error::This Mac has no $tool: brew install $tool"
+              missing=1
+            fi
+          done
+          devices=$(system_profiler SPAudioDataType)
+          for device in "BlackHole 2ch" "BlackHole 16ch" "BlackHole 64ch"; do
+            if ! grep -q "$device:" <<<"$devices"; then
+              echo "::error::This Mac has no $device: brew install --cask blackhole-2ch blackhole-16ch blackhole-64ch"
+              missing=1
+            fi
+          done
+          exit "$missing"
+
       # The newest released Xcode on the image, not its default, which lags behind; betas are left out.
       - name: Use the newest Xcode
         if: runner.environment == 'github-hosted'
@@ -159,24 +180,6 @@ jobs:
         run: |
           brew install --cask blackhole-2ch blackhole-16ch blackhole-64ch
           sudo killall coreaudiod || true
-
-      # Installing them takes sudo, which nobody is there to type on the Mac of ours.
-      - name: Check the test audio devices and ffmpeg
-        if: runner.environment != 'github-hosted'
-        run: |
-          devices=$(system_profiler SPAudioDataType)
-          missing=0
-          for device in "BlackHole 2ch" "BlackHole 16ch" "BlackHole 64ch"; do
-            if ! grep -q "$device:" <<<"$devices"; then
-              echo "::error::This Mac has no $device: brew install --cask blackhole-2ch blackhole-16ch blackhole-64ch"
-              missing=1
-            fi
-          done
-          if ! command -v ffmpeg > /dev/null; then
-            echo "::error::This Mac has no ffmpeg: brew install ffmpeg"
-            missing=1
-          fi
-          exit "$missing"
 
       # Only the tests need ffmpeg, so it installs while the build runs; "Wait for ffmpeg" collects it.
       - name: Start installing ffmpeg

@@ -184,8 +184,9 @@ runs that job with the Mac kept awake, removes the runner and registers a fresh 
 downloaded into `~/Library/Caches/totalrecall/actions-runner` the first time and after each new version. The jobs run
 as you, with your Xcode, so a release is built with the Xcode on this Mac. Set up the Mac once:
 
-- The test devices and ffmpeg: `brew install --cask blackhole-2ch blackhole-16ch blackhole-64ch` and
-  `brew install ffmpeg`. `scripts/ci-runner` warns when they are missing, and the job fails without them.
+- The test devices, ffmpeg and pipx (for `make lint`'s zizmor):
+  `brew install --cask blackhole-2ch blackhole-16ch blackhole-64ch` and `brew install ffmpeg pipx`.
+  `scripts/ci-runner` warns when they are missing, and the job fails at its start without them.
 - The microphone and system-audio permissions, for the terminal you run `scripts/ci-runner` in: macOS asks the first
   time the tests record. The permissions script CI uses on GitHub's machines needs System Integrity Protection off, so
   it is not used here.
