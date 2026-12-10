@@ -26,7 +26,7 @@ concurrency:
   cancel-in-progress: ${{ github.ref != 'refs/heads/master' }}
 
 jobs:
-  # Where integration builds and tests: on GitHub's machines, or on a Mac of ours, started with scripts/ci-runner,
+  # Where integration builds and tests: on GitHub's machines, or on a real Mac, started with scripts/ci-runner,
   # which has what they lack, such as on-device speech recognition. The final build, which is released, is built and
   # tested only on that Mac, and so is a pull request labeled real-mac from a branch of this repository; not a fork's,
   # whose code would then run on the Mac. The candidate, from next/release, is built there if the Mac comes up within
@@ -108,7 +108,7 @@ jobs:
     needs: plan
     # The image with the newest Xcode, so CI builds with the compiler a Mac kept up to date does: a newer one warns about
     # things an older one does not, and the other way around, and warnings fail the build. A preview image for now; the
-    # binaries still run on macOS 26. Or the Mac of ours (see plan), with the Xcode, test devices and ffmpeg it has: the
+    # binaries still run on macOS 26. Or the real Mac (see plan), with the Xcode, test devices and ffmpeg it has: the
     # steps that set those up here are for GitHub's machines only.
     runs-on: >-
       ${{ needs.plan.outputs.real-mac == 'true'
@@ -121,13 +121,13 @@ jobs:
       HOMEBREW_NO_AUTO_UPDATE: 1
       HOMEBREW_NO_INSTALL_CLEANUP: 1
     steps:
-      - name: Build the final version only on the Mac of ours
+      - name: Build the final version only on a real Mac
         if: needs.plan.outputs.final == 'true' && runner.environment != 'self-hosted'
         run: |
-          echo "::error::A release is built and tested only on the Mac of ours, not on $RUNNER_ENVIRONMENT machines."
+          echo "::error::A release is built and tested only on a real Mac, not on $RUNNER_ENVIRONMENT machines."
           exit 1
 
-      # On the Mac of ours, the build folder is kept from one job to the next instead of cached, and everything else
+      # On the real Mac, the build folder is kept from one job to the next instead of cached, and everything else
       # the last job left is cleaned away; all of it for the final build, which is built afresh.
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -144,7 +144,7 @@ jobs:
           fi
 
       # What GitHub's machines come with or get below, all at once, before anything runs: installing them takes sudo,
-      # which nobody is there to type on the Mac of ours.
+      # which nobody is there to type on the real Mac.
       - name: Check the tools and test audio devices
         if: runner.environment != 'github-hosted'
         run: |
@@ -239,7 +239,7 @@ jobs:
             build/swiftpm-coverage
           key: ${{ steps.swiftpm.outputs.cache-primary-key }}
 
-      # The tests launch totalrecall from Swift's test runners, so they get the grant too. The Mac of ours has
+      # The tests launch totalrecall from Swift's test runners, so they get the grant too. The real Mac has
       # System Integrity Protection on, so the grant there is given once by hand, to the terminal scripts/ci-runner runs
       # in.
       - name: Grant audio permissions

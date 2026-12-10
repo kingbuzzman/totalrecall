@@ -161,10 +161,10 @@ coverage in the job summary, and uploads the HTML report and the recordings. The
 `.github/scripts/grant-audio-permissions.sh` grants the microphone and system-audio permissions nobody can click
 "Allow" for; it refuses to run outside CI. The released binaries are the uninstrumented ones `make test` tested.
 
-### CI on our Mac
+### CI on a real Mac
 
 GitHub's machines have no on-device speech recognition, so every test that transcribes is skipped there. The final
-build, which is released, is therefore built and tested only on a Mac of ours, and so is a pull request labeled
+build, which is released, is therefore built and tested only on a real Mac, and so is a pull request labeled
 `real-mac`, from a branch of this repository (not a fork's, whose code would then run on the Mac). The candidate, from
 a push to `next/release`, is built there if the Mac comes up within 15 seconds, and on GitHub's machines otherwise,
 with a warning. Everything else runs on GitHub's machines as above. The workflow's first job, `plan`, decides which:
@@ -207,7 +207,7 @@ untouched.
 ## Releasing
 
 The version lives in `VERSION`; the build writes it into both tools. To release, add a `## <version>` section to
-`CHANGELOG.md`, bump `VERSION`, start `scripts/ci-runner` (see [CI on our Mac](#ci-on-our-mac)) and push to `master`.
+`CHANGELOG.md`, bump `VERSION`, start `scripts/ci-runner` (see [CI on a real Mac](#ci-on-a-real-mac)) and push to `master`.
 The integration workflow builds both tools on that Mac and tests them, as the final version (`FINAL=1`) only on a push to `master` whose `VERSION` has no tag yet, and as
 `<VERSION>-dev<commit>` everywhere else; only if the tests pass does `.github/workflows/release.yml` check that
 `v<VERSION>` has no tag yet and publish a GitHub release with the tag, that section as its notes, and the

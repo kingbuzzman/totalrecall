@@ -1,6 +1,6 @@
 name: real-mac
 
-# Adding or removing the real-mac label on a pull request runs its integration again, on the Mac of ours or off it:
+# Adding or removing the real-mac label on a pull request runs its integration again, on the real Mac or off it:
 # integration.yml reads the label when it runs, not when the pull request last changed. A run still going is cancelled
 # first, as GitHub re-runs only a run that has finished.
 on:
