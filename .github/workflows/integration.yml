@@ -104,7 +104,7 @@ jobs:
   # One pass, in order: lint, one build step, one run of the tests, which measures coverage as it goes, and the release
   # tarball and app handed on to the release job.
   integration:
-    name: integration
+    name: build and test
     needs: plan
     # The image with the newest Xcode, so CI builds with the compiler a Mac kept up to date does: a newer one warns about
     # things an older one does not, and the other way around, and warnings fail the build. A preview image for now; the
@@ -281,13 +281,37 @@ jobs:
           system_profiler SPAudioDataType || true
           log show --last 15m --style compact --predicate 'subsystem == "com.apple.TCC"' | tail -200 || true
 
-      - name: Upload the release tarball and app
+      # Each file is an artifact of its own, named after it and uploaded as it is (archive: false takes one file), so it
+      # downloads as itself rather than inside another zip. release.yml and candidate.yml fetch the four together.
+      - name: Upload the release tarball
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: release
-          path: |
-            build/totalrecall-*-macos-*.tar.gz*
-            build/TotalRecall-*-macos-*.zip*
+          path: build/totalrecall-*-macos-*.tar.gz
+          archive: false
+          if-no-files-found: error
+          retention-days: 1
+
+      - name: Upload the release tarball's checksum
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          path: build/totalrecall-*-macos-*.tar.gz.sha256
+          archive: false
+          if-no-files-found: error
+          retention-days: 1
+
+      - name: Upload the release app
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          path: build/TotalRecall-*-macos-*.zip
+          archive: false
+          if-no-files-found: error
+          retention-days: 1
+
+      - name: Upload the release app's checksum
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          path: build/TotalRecall-*-macos-*.zip.sha256
+          archive: false
           if-no-files-found: error
           retention-days: 1
 
@@ -310,7 +334,9 @@ jobs:
           retention-days: 1
 
   # Starts only once the tests above pass, and only for a final build.
+  # Named alike, so the run shows "release / final" and "release / candidate".
   release:
+    name: release
     needs: integration
     if: needs.integration.outputs.final == 'true'
     permissions:
@@ -319,6 +345,7 @@ jobs:
 
   # Starts only once the tests above pass, and only for a push to next/release.
   candidate:
+    name: release
     needs: integration
     if: github.event_name == 'push' && github.ref == 'refs/heads/next/release'
     permissions:

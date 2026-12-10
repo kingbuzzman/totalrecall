@@ -13,7 +13,7 @@ permissions: {}
 
 jobs:
   release:
-    name: release
+    name: final
     permissions:
       contents: write # to create the release and its tag
     # Two runs in a row must not race to create the same release.
@@ -48,7 +48,8 @@ jobs:
         if: steps.version.outputs.is-new == 'true'
         uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
-          name: release
+          pattern: "*-macos-*"
+          merge-multiple: true
           path: build
 
       - name: Check the tarball and app
@@ -60,7 +61,7 @@ jobs:
           ls totalrecall-"$VERSION"-macos-*.tar.gz > /dev/null
           shasum -a 256 -c totalrecall-"$VERSION"-macos-*.tar.gz.sha256
           # Built as the final version, not a -dev one: each binary embeds its Info.plist, version included, as text.
-          tar -xzf totalrecall-"$VERSION"-macos-*.tar.gz totalrecall transcribe
+          tar -xzf totalrecall-"$VERSION"-macos-*.tar.gz totalrecall transcriben
           for tool in totalrecall transcribe; do
             if ! grep -q -a -F "<string>$VERSION</string>" "$tool"; then
               echo "::error::$tool in the tarball is not built as $VERSION"

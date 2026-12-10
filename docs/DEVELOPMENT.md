@@ -171,7 +171,7 @@ build, which is released, is therefore built and tested only on a real Mac, and 
 `real-mac`, from a branch of this repository (not a fork's, whose code would then run on the Mac). The candidate, from
 a push to `next/release`, is built there if the Mac comes up within 15 seconds, and on GitHub's machines otherwise,
 with a warning. Everything else runs on GitHub's machines as above. The workflow's first job, `plan`, decides which:
-where the Mac is required it waits up to 10 seconds for it and fails if it is not up, and `integration` itself also
+where the Mac is required it waits up to 10 seconds for it and fails if it is not up, and `build and test` itself also
 refuses to build the final version anywhere else.
 Adding or removing the label runs the pull request's integration again (`.github/workflows/real-mac.yml`), on the Mac
 or off it.

@@ -61,6 +61,19 @@
   tarball and app. Check it on the first push: the old candidate and its tag go, the new one carries
   `VERSION-dev<commit>`. Not for other branches (yet).
 
+- **Recording tests off this Mac's audio:** `RecordingTests` change the Mac itself: the default input, output and
+  alert devices, fake microphones every app sees, BlackHole devices, and a tap of every process. So they take over
+  the output device while they run, pull AirPods over from a phone (macOS makes them the system input mid-test), and
+  only one run at a time can go per Mac: two would restore each other's defaults, delete each other's fake mics
+  (`removeFakeMicrophones()` removes every `audiolab-*`), and hear each other's clicks in the same BlackHole devices
+  and the tap. Run them in a macOS VM instead (Tart, or UTM: its own Core Audio, no Bluetooth), one per run to run
+  them in parallel, as GitHub's machines already are; maybe `scripts/ci-runner` in one. Meanwhile, touch less here:
+  the tests naming their mic with `--mic` need no default input, and the echo test's `setDefaultInput` is redundant
+  now; try leaving the output alone (the tap takes every process wherever it plays, but may follow the default
+  output's clock); only the switching tests (`switch`, `switch-slow`, `flapping`) need the system input changed.
+  Running several on one Mac would also need each run's own loopback devices and a tap of only its processes, which
+  no longer tests the global tap.
+
 - **Updates from the About page:** a "Check for updates" button showing the latest release and the release candidate
   (GitHub's API, no token: the repo is public), each with Install when its version differs from the running one, so
   going back from the candidate to Latest works too. Install downloads the zip, checks it against its `.sha256`, unpacks
