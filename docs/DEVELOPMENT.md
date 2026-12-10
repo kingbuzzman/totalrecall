@@ -161,6 +161,44 @@ coverage in the job summary, and uploads the HTML report and the recordings. The
 `.github/scripts/grant-audio-permissions.sh` grants the microphone and system-audio permissions nobody can click
 "Allow" for; it refuses to run outside CI. The released binaries are the uninstrumented ones `make test` tested.
 
+### CI on our Mac
+
+GitHub's machines have no on-device speech recognition, so every test that transcribes is skipped there. The final
+build, which is released, is therefore built and tested only on a Mac of ours, and so is a pull request labeled
+`real-mac`, from a branch of this repository (not a fork's, whose code would then run on the Mac). The candidate, from
+a push to `next/release`, is built there if the Mac comes up within 15 seconds, and on GitHub's machines otherwise,
+with a warning. Everything else runs on GitHub's machines as above. The workflow's first job, `plan`, decides which:
+where the Mac is required it waits up to 10 seconds for it and fails if it is not up, and `integration` itself also
+refuses to build the final version anywhere else.
+Adding or removing the label runs the pull request's integration again (`.github/workflows/real-mac.yml`), on the Mac
+or off it.
+
+To be that Mac, run, and leave running:
+
+```sh
+scripts/ci-runner
+```
+
+It registers this Mac with GitHub through your `gh` login as a runner for one job at a time, labeled `totalrecall-mac`,
+runs that job with the Mac kept awake, removes the runner and registers a fresh one, until Ctrl-C. GitHub's runner is
+downloaded into `~/Library/Caches/totalrecall/actions-runner` the first time and after each new version. The jobs run
+as you, with your Xcode, so a release is built with the Xcode on this Mac. Set up the Mac once:
+
+- The test devices and ffmpeg: `brew install --cask blackhole-2ch blackhole-16ch blackhole-64ch` and
+  `brew install ffmpeg`. `scripts/ci-runner` warns when they are missing, and the job fails without them.
+- The microphone and system-audio permissions, for the terminal you run `scripts/ci-runner` in: macOS asks the first
+  time the tests record. The permissions script CI uses on GitHub's machines needs System Integrity Protection off, so
+  it is not used here.
+- In the repository's Actions settings, require approval to run workflows for all outside contributors, as the
+  repository is public.
+
+The 10-second check asks GitHub whether the runner is online, which the workflow's own token may not, so it uses the
+`RUNNER_STATUS_TOKEN` secret: a fine-grained token for this repository alone, with only Administration read access,
+that expires the next day. `scripts/runner-token.sh` opens GitHub's page to create it, takes the token pasted back,
+checks that it reaches this repository's runners and no other's, and saves the secret; `scripts/ci-runner` runs it
+first whenever the last token may have expired. When the Mac is not up, or the token has expired, `plan` fails and says
+so: start `scripts/ci-runner`, then re-run the failed jobs.
+
 Known limit: totalrecall's system-audio capture also hears the fake mics' playback, so echo cancellation sees the
 "voice" in its reference signal. The echo test therefore checks only that echo is reduced, not that the voice is
 untouched.
@@ -168,8 +206,8 @@ untouched.
 ## Releasing
 
 The version lives in `VERSION`; the build writes it into both tools. To release, add a `## <version>` section to
-`CHANGELOG.md`, bump `VERSION` and push to `master`. The integration workflow builds both tools on macOS 26 and tests
-them, as the final version (`FINAL=1`) only on a push to `master` whose `VERSION` has no tag yet, and as
+`CHANGELOG.md`, bump `VERSION`, start `scripts/ci-runner` (see [CI on our Mac](#ci-on-our-mac)) and push to `master`.
+The integration workflow builds both tools on that Mac and tests them, as the final version (`FINAL=1`) only on a push to `master` whose `VERSION` has no tag yet, and as
 `<VERSION>-dev<commit>` everywhere else; only if the tests pass does `.github/workflows/release.yml` check that
 `v<VERSION>` has no tag yet and publish a GitHub release with the tag, that section as its notes, and the
 `totalrecall-<VERSION>-macos-arm64.tar.gz` that integration built, after checking that both tools in it are the final

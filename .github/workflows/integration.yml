@@ -26,40 +26,126 @@ concurrency:
   cancel-in-progress: ${{ github.ref != 'refs/heads/master' }}
 
 jobs:
+  # Where integration builds and tests: on GitHub's machines, or on a Mac of ours, started with scripts/ci-runner,
+  # which has what they lack, such as on-device speech recognition. The final build, which is released, is built and
+  # tested only on that Mac, and so is a pull request labeled real-mac from a branch of this repository; not a fork's,
+  # whose code would then run on the Mac. The candidate, from next/release, is built there if the Mac comes up within
+  # 15 seconds, and on GitHub's machines otherwise. Reads the labels as they are now rather than as the event saw them,
+  # so that re-running a run, as real-mac.yml does when the label is added or removed, follows them. Runs for every
+  # event, as a job skipped here would skip every job after integration too.
+  plan:
+    name: plan
+    runs-on: ubuntu-latest
+    timeout-minutes: 2
+    permissions:
+      contents: read
+      pull-requests: read # to read the pull request's labels
+    outputs:
+      real-mac: ${{ steps.plan.outputs.real-mac == 'true' || steps.candidate.outputs.real-mac == 'true' }}
+      final: ${{ steps.plan.outputs.final }}
+    steps:
+      # Only the scripts and the files at the top, VERSION among them.
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          sparse-checkout: .github/scripts
+
+      # Only a push to master whose VERSION has no release yet builds the final version, which the release job then
+      # publishes; every other build reports VERSION-dev<commit>. A push to next/release builds the candidate.
+      - name: Decide what to build where
+        id: plan
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPOSITORY: ${{ github.repository }}
+          EVENT: ${{ github.event_name }}
+          REF: ${{ github.ref }}
+          NUMBER: ${{ github.event.pull_request.number }}
+        run: |
+          real_mac=false final=false candidate=false
+          if [ "$EVENT" = pull_request ]; then
+            real_mac=$(gh api "repos/$REPOSITORY/pulls/$NUMBER" \
+              --jq "(.head.repo.full_name == \"$REPOSITORY\") and any(.labels[]; .name == \"real-mac\")")
+          elif [ "$REF" = refs/heads/master ]; then
+            version=$(tr -d '[:space:]' < VERSION)
+            if ! git ls-remote --exit-code --tags origin "refs/tags/v$version" > /dev/null; then
+              echo "Building the final $version for release."
+              real_mac=true final=true
+            fi
+          elif [ "$EVENT" = push ] && [ "$REF" = refs/heads/next/release ]; then
+            candidate=true
+          fi
+          {
+            echo "real-mac=$real_mac"
+            echo "final=$final"
+            echo "candidate=$candidate"
+          } >> "$GITHUB_OUTPUT"
+
+      - name: Wait for the Mac runner
+        if: steps.plan.outputs.real-mac == 'true'
+        env:
+          GH_TOKEN: ${{ secrets.RUNNER_STATUS_TOKEN }}
+          REPOSITORY: ${{ github.repository }}
+        run: .github/scripts/wait-for-mac-runner.sh
+
+      - name: Look for the Mac runner for the candidate
+        id: candidate
+        if: steps.plan.outputs.candidate == 'true'
+        env:
+          GH_TOKEN: ${{ secrets.RUNNER_STATUS_TOKEN }}
+          REPOSITORY: ${{ github.repository }}
+        run: |
+          if .github/scripts/wait-for-mac-runner.sh 15 warning; then
+            echo "real-mac=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "::warning::Building the candidate on GitHub's machines, where the tests that transcribe are skipped."
+            echo "real-mac=false" >> "$GITHUB_OUTPUT"
+          fi
+
   # One pass, in order: lint, one build step, one run of the tests, which measures coverage as it goes, and the release
   # tarball and app handed on to the release job.
   integration:
     name: integration
+    needs: plan
     # The image with the newest Xcode, so CI builds with the compiler a Mac kept up to date does: a newer one warns about
     # things an older one does not, and the other way around, and warnings fail the build. A preview image for now; the
-    # binaries still run on macOS 26.
-    runs-on: xcode-27
+    # binaries still run on macOS 26. Or the Mac of ours (see plan), with the Xcode, test devices and ffmpeg it has: the
+    # steps that set those up here are for GitHub's machines only.
+    runs-on: >-
+      ${{ needs.plan.outputs.real-mac == 'true'
+      && fromJSON('["self-hosted", "macOS", "ARM64", "totalrecall-mac"]') || 'xcode-27' }}
     timeout-minutes: 20
     outputs:
-      final: ${{ steps.version.outputs.final }}
+      final: ${{ needs.plan.outputs.final }}
     env:
+      FINAL: ${{ needs.plan.outputs.final == 'true' && '1' || '' }}
       HOMEBREW_NO_AUTO_UPDATE: 1
       HOMEBREW_NO_INSTALL_CLEANUP: 1
     steps:
+      - name: Build the final version only on the Mac of ours
+        if: needs.plan.outputs.final == 'true' && runner.environment != 'self-hosted'
+        run: |
+          echo "::error::A release is built and tested only on the Mac of ours, not on $RUNNER_ENVIRONMENT machines."
+          exit 1
+
+      # On the Mac of ours, the build folder is kept from one job to the next instead of cached, and everything else
+      # the last job left is cleaned away; all of it for the final build, which is built afresh.
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+          clean: ${{ runner.environment == 'github-hosted' }}
 
-      # Only a push to master whose VERSION has no release yet builds the final version, which the release job then
-      # publishes; every other build reports VERSION-dev<commit>.
-      - name: Decide the version
-        id: version
-        if: github.ref == 'refs/heads/master' && github.event_name != 'pull_request'
+      - name: Clean the last job away
+        if: runner.environment != 'github-hosted'
         run: |
-          version=$(tr -d '[:space:]' < VERSION)
-          if ! git ls-remote --exit-code --tags origin "refs/tags/v$version" > /dev/null; then
-            echo "Building the final $version for release."
-            echo "FINAL=1" >> "$GITHUB_ENV"
-            echo "final=true" >> "$GITHUB_OUTPUT"
+          if [ "$FINAL" = 1 ]; then
+            git clean -ffdx
+          else
+            git clean -ffdx --exclude=/build/
           fi
 
       # The newest released Xcode on the image, not its default, which lags behind; betas are left out.
       - name: Use the newest Xcode
+        if: runner.environment == 'github-hosted'
         run: |
           xcode=$(ls -d /Applications/Xcode_*.app | grep -E '/Xcode_[0-9]+\.[0-9]+\.[0-9]+\.app$' | sort -V | tail -1)
           sudo xcode-select -s "$xcode"
@@ -69,12 +155,32 @@ jobs:
         run: make lint
 
       - name: Install test audio devices
+        if: runner.environment == 'github-hosted'
         run: |
           brew install --cask blackhole-2ch blackhole-16ch blackhole-64ch
           sudo killall coreaudiod || true
 
+      # Installing them takes sudo, which nobody is there to type on the Mac of ours.
+      - name: Check the test audio devices and ffmpeg
+        if: runner.environment != 'github-hosted'
+        run: |
+          devices=$(system_profiler SPAudioDataType)
+          missing=0
+          for device in "BlackHole 2ch" "BlackHole 16ch" "BlackHole 64ch"; do
+            if ! grep -q "$device:" <<<"$devices"; then
+              echo "::error::This Mac has no $device: brew install --cask blackhole-2ch blackhole-16ch blackhole-64ch"
+              missing=1
+            fi
+          done
+          if ! command -v ffmpeg > /dev/null; then
+            echo "::error::This Mac has no ffmpeg: brew install ffmpeg"
+            missing=1
+          fi
+          exit "$missing"
+
       # Only the tests need ffmpeg, so it installs while the build runs; "Wait for ffmpeg" collects it.
       - name: Start installing ffmpeg
+        if: runner.environment == 'github-hosted'
         run: |
           nohup sh -c 'brew install ffmpeg; echo $? > "$RUNNER_TEMP/ffmpeg.tmp"; mv "$RUNNER_TEMP/ffmpeg.tmp" "$RUNNER_TEMP/ffmpeg.status"' \
             > "$RUNNER_TEMP/ffmpeg.log" 2>&1 &
@@ -83,6 +189,7 @@ jobs:
       # right after the build, as is the next one, so a run whose tests fail still leaves it for the next.
       - name: Restore speexdsp
         id: speexdsp
+        if: runner.environment == 'github-hosted'
         uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: build/speexdsp
@@ -99,7 +206,7 @@ jobs:
       # modules included. The final build, which is released, never uses them: it builds afresh.
       - name: Restore the Swift builds
         id: swiftpm
-        if: env.FINAL != '1'
+        if: runner.environment == 'github-hosted' && env.FINAL != '1'
         uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: |
@@ -114,14 +221,14 @@ jobs:
         run: make -j"$(sysctl -n hw.ncpu)" release coverage-build
 
       - name: Save speexdsp
-        if: steps.speexdsp.outputs.cache-hit != 'true'
+        if: runner.environment == 'github-hosted' && steps.speexdsp.outputs.cache-hit != 'true'
         uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: build/speexdsp
           key: ${{ steps.speexdsp.outputs.cache-primary-key }}
 
       - name: Save the Swift builds
-        if: env.FINAL != '1' && steps.swiftpm.outputs.cache-hit != 'true'
+        if: runner.environment == 'github-hosted' && env.FINAL != '1' && steps.swiftpm.outputs.cache-hit != 'true'
         uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: |
@@ -129,8 +236,11 @@ jobs:
             build/swiftpm-coverage
           key: ${{ steps.swiftpm.outputs.cache-primary-key }}
 
-      # The tests launch totalrecall from Swift's test runners, so they get the grant too.
+      # The tests launch totalrecall from Swift's test runners, so they get the grant too. The Mac of ours has
+      # System Integrity Protection on, so the grant there is given once by hand, to the terminal scripts/ci-runner runs
+      # in.
       - name: Grant audio permissions
+        if: runner.environment == 'github-hosted'
         run: |
           toolchain=$(dirname "$(xcrun --find swift)")
           sudo --preserve-env=CI .github/scripts/grant-audio-permissions.sh \
@@ -139,6 +249,7 @@ jobs:
             "$(xcrun --find xctest)"
 
       - name: Wait for ffmpeg
+        if: runner.environment == 'github-hosted'
         timeout-minutes: 10
         run: |
           until [ -f "$RUNNER_TEMP/ffmpeg.status" ]; do sleep 1; done

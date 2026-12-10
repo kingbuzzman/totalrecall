@@ -1,0 +1,65 @@
+#!/bin/bash
+# Makes this Mac a GitHub Actions runner, until stopped with Ctrl-C, for the builds CI does not leave to GitHub's
+# machines, which lack on-device speech recognition among others: every final release, which CI builds and tests only
+# here, pull requests labeled real-mac, and the candidates of next/release while it is up. Each job gets a runner of its own, registered just for it
+# through your gh login and gone once the job is done. The jobs run as you, with your permissions, and keep the Mac
+# awake. Saves a fresh RUNNER_STATUS_TOKEN first (scripts/runner-token.sh) when the last one may have expired.
+#
+# Usage: scripts/ci-runner
+
+set -eu
+
+label=totalrecall-mac
+repo=$(gh repo view --json nameWithOwner --jq .nameWithOwner)
+cache="$HOME/Library/Caches/totalrecall/actions-runner"
+
+if [ "$(uname -m)" != arm64 ]; then
+    echo "error: needs an Apple silicon Mac" >&2
+    exit 1
+fi
+
+devices=$(system_profiler SPAudioDataType)
+for device in "BlackHole 2ch" "BlackHole 16ch" "BlackHole 64ch"; do
+    if ! grep -q "$device:" <<<"$devices"; then
+        echo "warning: no $device, so the builds sent here fail;" \
+            "brew install --cask blackhole-2ch blackhole-16ch blackhole-64ch" >&2
+    fi
+done
+if ! command -v ffmpeg >/dev/null; then
+    echo "warning: no ffmpeg, so the builds sent here fail; brew install ffmpeg" >&2
+fi
+
+saved=$(gh secret list --repo "$repo" --json name,updatedAt \
+    --jq '.[] | select(.name == "RUNNER_STATUS_TOKEN") | .updatedAt')
+if [ -z "$saved" ] || [ $(($(/bin/date +%s) - $(/bin/date -j -u -f %Y-%m-%dT%H:%M:%SZ "$saved" +%s))) -gt 82800 ]; then
+    "$(dirname "$0")/runner-token.sh"
+fi
+
+version=$(gh api repos/actions/runner/releases/latest --jq '.tag_name | ltrimstr("v")')
+runner="$cache/$version"
+if [ ! -x "$runner/run.sh" ]; then
+    echo "Downloading the GitHub Actions runner $version."
+    mkdir -p "$runner.tmp"
+    gh release download "v$version" --repo actions/runner --pattern "actions-runner-osx-arm64-$version.tar.gz" \
+        --output - | tar -xz -C "$runner.tmp"
+    rm -rf "$runner"
+    mv "$runner.tmp" "$runner"
+fi
+
+id=""
+remove() {
+    if [ -n "$id" ]; then gh api -X DELETE "repos/$repo/actions/runners/$id" --silent 2>/dev/null || true; fi
+}
+trap remove EXIT
+trap 'echo; echo "Stopped."; exit 0' INT TERM
+
+echo "Running the jobs of $repo labeled $label; stop with Ctrl-C."
+while true; do
+    registration=$(gh api -X POST "repos/$repo/actions/runners/generate-jitconfig" \
+        -f name="$(hostname -s)-$(/bin/date +%Y%m%d%H%M%S)" -F runner_group_id=1 -f work_folder=_work \
+        -f 'labels[]=self-hosted' -f 'labels[]=macOS' -f 'labels[]=ARM64' -f "labels[]=$label")
+    id=$(jq -r .runner.id <<<"$registration")
+    caffeinate -i "$runner/run.sh" --jitconfig "$(jq -r .encoded_jit_config <<<"$registration")"
+    remove
+    id=""
+done

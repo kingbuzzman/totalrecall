@@ -1,0 +1,45 @@
+name: real-mac
+
+# Adding or removing the real-mac label on a pull request runs its integration again, on the Mac of ours or off it:
+# integration.yml reads the label when it runs, not when the pull request last changed. A run still going is cancelled
+# first, as GitHub re-runs only a run that has finished.
+on:
+  pull_request:
+    types: [labeled, unlabeled]
+
+permissions: {}
+
+# The label added and removed again quickly: only the last change counts.
+concurrency:
+  group: real-mac-${{ github.event.pull_request.number }}
+  cancel-in-progress: true
+
+jobs:
+  rerun:
+    name: rerun
+    if: >-
+      github.event.label.name == 'real-mac'
+      && github.event.pull_request.head.repo.full_name == github.repository
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      actions: write # to re-run integration
+    steps:
+      - name: Run integration again
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPOSITORY: ${{ github.repository }}
+          SHA: ${{ github.event.pull_request.head.sha }}
+        run: |
+          run=$(gh run list --repo "$REPOSITORY" --workflow integration.yml --event pull_request --commit "$SHA" \
+            --limit 1 --json databaseId,status --jq '.[0] // empty')
+          if [ -z "$run" ]; then
+            echo "::error::No integration run for $SHA to run again: push a commit to start one."
+            exit 1
+          fi
+          id=$(jq -r .databaseId <<<"$run")
+          if [ "$(jq -r .status <<<"$run")" != completed ]; then
+            gh run cancel "$id" --repo "$REPOSITORY"
+            gh run watch "$id" --repo "$REPOSITORY" > /dev/null || true
+          fi
+          gh run rerun "$id" --repo "$REPOSITORY"

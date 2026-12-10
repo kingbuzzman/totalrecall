@@ -8,7 +8,9 @@ tests still running, and a sample of the test process's threads, which shows whe
 
 It follows the tests from Swift Testing's event stream, as each starts and ends, from outside the test process: it still
 stops a run whose tests hold up every thread, as a deadlock does, which Swift Testing's own .timeLimit, in whole
-minutes only, can't. It runs no more tests at once than the Mac has cores, so that a test's time counts from when it
+minutes only, can't. swift test hands each test bundle's process a stream file of its own, and copies it into the one
+asked for only once that process has ended, too late to tell a test is stuck: so it follows those files as they are
+written instead, found in the test processes' arguments. It runs no more tests at once than the Mac has cores, so that a test's time counts from when it
 runs rather than from when it was queued behind the others.
 
 It fails as loudly when it can't keep the time limits, rather than letting the tests run unwatched: when no test run
@@ -79,11 +81,12 @@ class Running:
         # (test ID, case ID or None) -> (since, the case's name or None)
         self.running = {}
         self.runs = 0
-        self.pending = b""
+        # What is left of a line not written whole yet, by the stream it came from.
+        self.pending = {}
 
-    def feed(self, data, now):
-        lines = (self.pending + data).split(b"\n")
-        self.pending = lines.pop()
+    def feed(self, data, now, source=None):
+        lines = (self.pending.get(source, b"") + data).split(b"\n")
+        self.pending[source] = lines.pop()
         for line in lines:
             if line.strip():
                 self.handle(json.loads(line), now)
@@ -136,6 +139,38 @@ class Running:
         return [key for key, (since, _) in self.running.items() if now - since > self.tests[key[0]].seconds]
 
 
+class BundleStreams:
+    """The stream files swift test hands the test processes it starts, followed as they are written."""
+
+    PATH = re.compile(r"--event-stream-output-path (.+?\.jsonl)(?= |$)")
+    # How often, in seconds, it looks for test processes started since.
+    LOOK_EVERY = 1
+
+    def __init__(self, root, asked_for):
+        self.root = root
+        self.asked_for = asked_for
+        self.files = {}
+        self.looked = None
+
+    def look(self, now):
+        if self.looked is not None and now - self.looked < self.LOOK_EVERY:
+            return
+        self.looked = now
+        for pid in descendants(self.root):
+            command = subprocess.run(["ps", "-o", "command=", "-p", str(pid)], capture_output=True, text=True).stdout
+            for path in self.PATH.findall(command):
+                if path != self.asked_for and path not in self.files and os.path.exists(path):
+                    self.files[path] = open(path, "rb")
+
+    def read(self):
+        """What each file has had written to it since, by its path."""
+        return [(path, file.read()) for path, file in self.files.items()]
+
+    def close(self):
+        for file in self.files.values():
+            file.close()
+
+
 def main(arguments):
     seconds = DEFAULT_SECONDS
     if arguments[:1] == ["--seconds"]:
@@ -165,12 +200,16 @@ def run(command, seconds):
                     str(os.cpu_count() or 1),
                 ]
             )
-            return watch(process, descriptor, Running(seconds), directory)
+            bundles = BundleStreams(process.pid, stream)
+            try:
+                return watch(process, descriptor, bundles, Running(seconds), directory)
+            finally:
+                bundles.close()
         finally:
             os.close(descriptor)
 
 
-def watch(process, descriptor, running, directory):
+def watch(process, descriptor, bundles, running, directory):
     """Follows the tests until the process ends, or a test runs past its limit, and returns the exit status."""
     try:
         while True:
@@ -178,7 +217,14 @@ def watch(process, descriptor, running, directory):
             readable, _, _ = select.select([descriptor], [], [], 0 if exited else 0.25)
             now = time.monotonic()
             if readable:
-                running.feed(os.read(descriptor, 1 << 16), now)
+                data = os.read(descriptor, 1 << 16)
+                # Once a test process's own file is followed, what is copied from it here, later, is read already. One
+                # too short-lived to be found was over too soon to be stuck.
+                if not bundles.files:
+                    running.feed(data, now)
+            bundles.look(now)
+            for path, data in bundles.read():
+                running.feed(data, now, path)
             overdue = running.overdue(now)
             if overdue:
                 return timed_out(process, running, overdue, now, directory)
