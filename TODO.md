@@ -27,10 +27,11 @@
      now (by hand, or by voice from a few marked), but only in the text: it doesn't teach People yet.
 
 - **Voice math in one place:** `SpeakerIdentifier+Remembering` and `SpeakerDatabase` each do it their own way. The
-  weighted average of two prints is in both `save()` and `foldVoices` (one caps the old weight at 100 prints, the
-  other doesn't); "who is nearest, within a cutoff" is in `recognize()`, `unify()` and `owner(of:)`; and the cutoffs
-  (`sameVoice`, `samePerson`, `soundAlike`, `clipLimit`) are split across both, which let recognizing (0.45) drift
-  looser than merging (0.35). Move them into one type both call; keep the cap and the per-caller rules as parameters.
+  weighted average of two prints is in both `blend` (called from `save()`, the old weight capped at
+  `rememberedPrints`) and `foldVoices` (uncapped); "who is nearest, within a cutoff" is in `recognize()`, `unify()`
+  and `owner(of:)`; and the cutoffs are split across both (`sameVoice` 0.38, `soundAlike`, `clipLimit` in
+  `SpeakerIdentifier`, `samePerson` 0.35 in `SpeakerDatabase`), which let recognizing drift looser than merging. Move
+  them into one type both call; keep the cap and the per-caller rules as parameters.
 
 - **CPU and memory:** identifying speakers costs about 2.2% of a core live, both channels, and 200 MB, on top of
   transcribing; aim for under 1%. Nearly all of it is the segmentation model's LSTMs on the CPU (they don't run on the
@@ -70,3 +71,11 @@
 
 - **Quiet microphone in the 2026-11-13 recording** (−50 dB, the speakers bleeding into it 70 ms late): record a minute
   with `TOTALRECALL_RAW=1` in the same setup to tell the setup from the echo canceller's processing.
+
+- **[maybe] Keep the system audio in stereo:** the tap is stereo (`stereoGlobalTapButExcludeProcesses`), but
+  `SystemAudioCapture` mixes it to mono so it fits the left channel, the microphone in the right. Explore keeping
+  both: one track as it was heard (system in stereo, microphone in the middle), the default when played, plus the
+  microphone and the system each alone, as tracks of one .m4a/.mov/.mkv (`AVAssetWriter`, one input each) or files
+  beside the recording. Not as 3–4 channels of one track: players take them for center or surround speakers, AAC
+  needs a layout and MP3 has two at most. Call apps mostly send mono voice, so it pays off for music and video.
+  `Transcription` reads two or more channels as system left, microphone right; it would pick the tracks instead.
