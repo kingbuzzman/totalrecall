@@ -107,12 +107,14 @@ jobs:
   integration:
     name: build and test
     needs: plan
-    # GitHub's standard macOS 26 image, as the binaries need macOS 26 or later; "Use the newest Xcode" below picks the
-    # newest Xcode it has. Or the real Mac (see plan), with the Xcode, test devices and ffmpeg it has: the steps that set
-    # those up here are for GitHub's machines only.
+    # The image with the newest macOS and Xcode, so CI builds with the compiler a Mac kept up to date does: a newer one
+    # warns about things an older one does not, and the other way around, and warnings fail the build; and some tests
+    # (an .mp4's encoding application, two minutes of sync) fail on macos-26's macOS 26 and Xcode 26. Its queue can be
+    # slow. Or the real Mac (see plan), with the Xcode, test devices and ffmpeg it has: the steps that set those up here
+    # are for GitHub's machines only.
     runs-on: >-
       ${{ needs.plan.outputs.real-mac == 'true'
-      && fromJSON('["self-hosted", "macOS", "ARM64", "totalrecall-mac"]') || 'macos-26' }}
+      && fromJSON('["self-hosted", "macOS", "ARM64", "totalrecall-mac"]') || 'xcode-27' }}
     timeout-minutes: 20
     outputs:
       final: ${{ needs.plan.outputs.final }}
