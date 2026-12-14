@@ -27,12 +27,12 @@ concurrency:
 
 jobs:
   # Where integration builds and tests: on GitHub's machines, or on a real Mac, started with scripts/ci-runner,
-  # which has what they lack, such as on-device speech recognition. The final build, which is released, is built and
-  # tested only on that Mac, and so is a pull request labeled real-mac from a branch of this repository; not a fork's,
-  # whose code would then run on the Mac. The candidate, from next/release, is built there if the Mac comes up within
-  # 15 seconds, and on GitHub's machines otherwise. Reads the labels as they are now rather than as the event saw them,
-  # so that re-running a run, as real-mac.yml does when the label is added or removed, follows them. Runs for every
-  # event, as a job skipped here would skip every job after integration too.
+  # which has what they lack, such as on-device speech recognition. Only the final build, from master, which is
+  # released, waits for that Mac and fails without it. The candidate, from next/release, and a pull request labeled
+  # real-mac from a branch of this repository (not a fork's, whose code would then run on the Mac) are built there if
+  # the Mac is up within 5 seconds, and on GitHub's machines otherwise. Reads the labels as they are now rather than as
+  # the event saw them, so that re-running a run, as real-mac.yml does when the label is added or removed, follows them.
+  # Runs for every event, as a job skipped here would skip every job after integration too.
   plan:
     name: plan
     runs-on: ubuntu-latest
@@ -41,7 +41,7 @@ jobs:
       contents: read
       pull-requests: read # to read the pull request's labels
     outputs:
-      real-mac: ${{ steps.plan.outputs.real-mac == 'true' || steps.candidate.outputs.real-mac == 'true' }}
+      real-mac: ${{ steps.plan.outputs.real-mac == 'true' || steps.look.outputs.real-mac == 'true' }}
       final: ${{ steps.plan.outputs.final }}
     steps:
       # Only the scripts and the files at the top, VERSION among them.
@@ -51,7 +51,8 @@ jobs:
           sparse-checkout: .github/scripts
 
       # Only a push to master whose VERSION has no release yet builds the final version, which the release job then
-      # publishes; every other build reports VERSION-dev<commit>. A push to next/release builds the candidate.
+      # publishes; every other build reports VERSION-dev<commit>. A push to next/release builds the candidate. Only the
+      # final build requires the Mac; the candidate and a pull request labeled real-mac only look for it.
       - name: Decide what to build where
         id: plan
         env:
@@ -61,9 +62,9 @@ jobs:
           REF: ${{ github.ref }}
           NUMBER: ${{ github.event.pull_request.number }}
         run: |
-          real_mac=false final=false candidate=false
+          real_mac=false final=false try_mac=false
           if [ "$EVENT" = pull_request ]; then
-            real_mac=$(gh api "repos/$REPOSITORY/pulls/$NUMBER" \
+            try_mac=$(gh api "repos/$REPOSITORY/pulls/$NUMBER" \
               --jq "(.head.repo.full_name == \"$REPOSITORY\") and any(.labels[]; .name == \"real-mac\")")
           elif [ "$REF" = refs/heads/master ]; then
             version=$(tr -d '[:space:]' < VERSION)
@@ -72,12 +73,12 @@ jobs:
               real_mac=true final=true
             fi
           elif [ "$EVENT" = push ] && [ "$REF" = refs/heads/next/release ]; then
-            candidate=true
+            try_mac=true
           fi
           {
             echo "real-mac=$real_mac"
             echo "final=$final"
-            echo "candidate=$candidate"
+            echo "try-mac=$try_mac"
           } >> "$GITHUB_OUTPUT"
 
       - name: Wait for the Mac runner
@@ -87,17 +88,17 @@ jobs:
           REPOSITORY: ${{ github.repository }}
         run: .github/scripts/wait-for-mac-runner.sh
 
-      - name: Look for the Mac runner for the candidate
-        id: candidate
-        if: steps.plan.outputs.candidate == 'true'
+      - name: Look for the Mac runner
+        id: look
+        if: steps.plan.outputs.try-mac == 'true'
         env:
           GH_TOKEN: ${{ secrets.RUNNER_STATUS_TOKEN }}
           REPOSITORY: ${{ github.repository }}
         run: |
-          if .github/scripts/wait-for-mac-runner.sh 15 warning; then
+          if .github/scripts/wait-for-mac-runner.sh 5 warning; then
             echo "real-mac=true" >> "$GITHUB_OUTPUT"
           else
-            echo "::warning::Building the candidate on GitHub's machines, where the tests that transcribe are skipped."
+            echo "::warning::Building on GitHub's machines, where the tests that transcribe are skipped."
             echo "real-mac=false" >> "$GITHUB_OUTPUT"
           fi
 
@@ -106,13 +107,12 @@ jobs:
   integration:
     name: build and test
     needs: plan
-    # The image with the newest Xcode, so CI builds with the compiler a Mac kept up to date does: a newer one warns about
-    # things an older one does not, and the other way around, and warnings fail the build. A preview image for now; the
-    # binaries still run on macOS 26. Or the real Mac (see plan), with the Xcode, test devices and ffmpeg it has: the
-    # steps that set those up here are for GitHub's machines only.
+    # GitHub's standard macOS 26 image, as the binaries need macOS 26 or later; "Use the newest Xcode" below picks the
+    # newest Xcode it has. Or the real Mac (see plan), with the Xcode, test devices and ffmpeg it has: the steps that set
+    # those up here are for GitHub's machines only.
     runs-on: >-
       ${{ needs.plan.outputs.real-mac == 'true'
-      && fromJSON('["self-hosted", "macOS", "ARM64", "totalrecall-mac"]') || 'xcode-27' }}
+      && fromJSON('["self-hosted", "macOS", "ARM64", "totalrecall-mac"]') || 'macos-26' }}
     timeout-minutes: 20
     outputs:
       final: ${{ needs.plan.outputs.final }}

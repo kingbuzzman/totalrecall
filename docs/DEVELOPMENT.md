@@ -167,12 +167,12 @@ coverage in the job summary, and uploads the HTML report and the recordings. The
 ### CI on a real Mac
 
 GitHub's machines have no on-device speech recognition, so every test that transcribes is skipped there. The final
-build, which is released, is therefore built and tested only on a real Mac, and so is a pull request labeled
-`real-mac`, from a branch of this repository (not a fork's, whose code would then run on the Mac). The candidate, from
-a push to `next/release`, is built there if the Mac comes up within 15 seconds, and on GitHub's machines otherwise,
-with a warning. Everything else runs on GitHub's machines as above. The workflow's first job, `plan`, decides which:
-where the Mac is required it waits up to 10 seconds for it and fails if it is not up, and `build and test` itself also
-refuses to build the final version anywhere else.
+build, from `master`, which is released, is therefore built and tested only on a real Mac. The candidate, from a push
+to `next/release`, and a pull request labeled `real-mac`, from a branch of this repository (not a fork's, whose code
+would then run on the Mac), are built there if the Mac is up within 5 seconds, and on GitHub's `macos-26` machines
+otherwise, with a warning. Everything else runs on GitHub's machines as above. The workflow's first job, `plan`,
+decides which: for the final build it waits up to 10 seconds for the Mac and fails if it is not up, and
+`build and test` itself also refuses to build the final version anywhere else.
 Adding or removing the label runs the pull request's integration again (`.github/workflows/real-mac.yml`), on the Mac
 or off it.
 
