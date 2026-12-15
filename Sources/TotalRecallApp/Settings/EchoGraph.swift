@@ -1,3 +1,4 @@
+import AppSupport
 import SwiftUI
 import TotalRecall
 
@@ -6,7 +7,8 @@ import TotalRecall
 ///
 /// Drawn as a level meter is: each level rises at once and falls back at `fallPerSecond`, then is smoothed, so the
 /// lines follow speech, not every frame's flicker. The microphone as heard is an area, the cleaned microphone and the
-/// call lines over it; the oldest seconds fade out on the left.
+/// call lines over it; the oldest seconds fade out on the left. The graph's top rises with the loudest level shown, and
+/// its marks with it (`LevelScale`), so that a loud stretch is drawn as loud as it is, not flat along the top.
 ///
 /// The readings come a quarter of a second at a time; drawn as of `now`, `behindSeconds` behind, they scroll on
 /// smoothly in between, each batch there before it comes into view.
@@ -23,10 +25,8 @@ struct EchoGraph: View {
     static let callColor = Color(red: 1, green: 0.62, blue: 0.2)
     static let heardColor = Color(red: 0.45, green: 0.6, blue: 0.95)
     static let cleanedColor = Color(red: 0.25, green: 0.6, blue: 1)
-    /// The loudness shown, in dB, from the bottom to the top, and the levels marked.
+    /// The loudness at the bottom of the graph, in dB; the top depends on what it shows (`LevelScale`).
     private static let quietest: Float = -90
-    private static let loudest: Float = -10
-    private static let marks: [Float] = [-30, -50, -70]
     /// A level is drawn only above this: below, there is nothing to hear, and no line along the bottom.
     private static let floor: Float = -89
     /// How fast a level falls back after it peaked, in dB a second, as a meter's needle does.
@@ -38,19 +38,21 @@ struct EchoGraph: View {
 
     var body: some View {
         Canvas { context, size in
-            drawMarks(in: context, size: size)
-            guard let readings else { return }
+            guard let readings else {
+                return drawMarks(LevelScale(showing: [], quietest: Self.quietest), in: context, size: size)
+            }
+            let heard = metered(readings.heard, step: readings.frameSeconds)
+            let cleaned = metered(readings.cleaned, step: readings.frameSeconds)
+            let call = metered(readings.call, step: readings.frameSeconds)
+            let scale = LevelScale(showing: [heard, cleaned, call], quietest: Self.quietest)
+            drawMarks(scale, in: context, size: size)
             let sinceUpdate = min(max((now - readings.updated) / .seconds(1), 0), Self.longestWait)
             let plot = Plot(
                 size: size,
                 step: readings.frameSeconds,
                 shift: sinceUpdate - Self.behindSeconds,
-                quietest: Self.quietest,
-                loudest: Self.loudest
+                scale: scale
             )
-            let heard = metered(readings.heard, step: readings.frameSeconds)
-            let cleaned = metered(readings.cleaned, step: readings.frameSeconds)
-            let call = metered(readings.call, step: readings.frameSeconds)
             context.drawLayer { layer in
                 layer.clipToLayer { mask in
                     mask.fill(
@@ -93,11 +95,10 @@ struct EchoGraph: View {
         .accessibilityLabel("Loudness of the call and your microphone over the last ten seconds")
     }
 
-    /// The levels marked across, dashed, each with its level on the left.
-    private func drawMarks(in context: GraphicsContext, size: CGSize) {
-        let span = Self.loudest - Self.quietest
-        for level in Self.marks {
-            let top = size.height * CGFloat(1 - (level - Self.quietest) / span)
+    /// The levels `scale` marks across, dashed, each with its level on the left.
+    private func drawMarks(_ scale: LevelScale, in context: GraphicsContext, size: CGSize) {
+        for level in scale.marks {
+            let top = size.height * CGFloat(1 - scale.share(of: level))
             var line = Path()
             line.move(to: CGPoint(x: 0, y: top))
             line.addLine(to: CGPoint(x: size.width, y: top))
@@ -136,8 +137,7 @@ private struct Plot {
     let size: CGSize
     let step: Double
     let shift: Double
-    let quietest: Float
-    let loudest: Float
+    let scale: LevelScale
 
     /// Smooth curves through the levels, drawn `late` seconds later, broken where they fall to `floor` or below.
     func curves(_ levels: [Float], late: Double, above floor: Float) -> Path {
@@ -188,7 +188,6 @@ private struct Plot {
     }
 
     private func y(_ level: Float) -> CGFloat {
-        let share = (min(max(level, quietest), loudest) - quietest) / (loudest - quietest)
-        return size.height * (1 - CGFloat(share))
+        size.height * (1 - CGFloat(scale.share(of: level)))
     }
 }
