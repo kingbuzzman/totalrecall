@@ -211,7 +211,7 @@ It registers this Mac with GitHub through your `gh` login as a runner for one jo
 runs that job with the Mac kept awake, removes the runner and registers a fresh one, until Ctrl-C. GitHub's runner is
 downloaded into `~/Library/Caches/totalrecall/actions-runner` the first time and after each new version. The jobs run
 as you, with your Xcode, so a release is built with the Xcode on this Mac. So only your jobs run: before any step of a
-job, `scripts/ci-runner-job-started` fails it unless your `gh` login started it, and re-ran it if it was re-run, and,
+job, `scripts/ci-runner-job-started.sh` fails it unless your `gh` login started it, and re-ran it if it was re-run, and,
 for a pull request, its branch is in this repository rather than a fork. Set up the Mac once:
 
 - The test devices, ffmpeg and pipx (for `make lint`'s zizmor):
