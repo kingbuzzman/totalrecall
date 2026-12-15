@@ -166,7 +166,11 @@ package final class VirtualAudio: AudioHardware, @unchecked Sendable {
         for session in sessions where changedDevices.contains(session.device.id) {
             session.deviceChanged()
         }
-        for watcher in watchersToTell { watcher.queue.async(execute: watcher.handler) }
+        for watcher in watchersToTell {
+            // Called only on the queue it was registered with, as Core Audio's device listeners are.
+            nonisolated(unsafe) let handler = watcher.handler
+            watcher.queue.async { handler() }
+        }
     }
 }
 
