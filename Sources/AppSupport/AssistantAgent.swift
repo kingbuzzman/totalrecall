@@ -64,15 +64,16 @@ package enum AssistantAgent: String, CaseIterable, Sendable {
     /// a second or more to start, and a turn of a session already going half a second.
     package var keepsSession: Bool { self == .claude }
 
-    /// The arguments to run it with for `tier`: with `model`, or its own, told `system` (see `AssistantPrompt`); `turn`
-    /// is the first and only turn of an agent that takes one a process, and `workspace` the folder it runs in. Neither
-    /// has any tools, and Claude Code loads none of the user's settings, hooks or CLAUDE.md, which only slow it down.
+    /// The arguments to run it with for `tier`: with `model`, or its own, told `system` (see `AssistantPrompt`);
+    /// `workspace` is the folder it runs in. Neither has any tools: Claude Code is given none, and loads none of the
+    /// user's settings, hooks or CLAUDE.md; Cursor Agent, which can't be given none, is denied all of them by
+    /// `cursorPermissions` in `workspace`. Neither is given the call in its arguments, which any process can read:
+    /// it goes to its standard input (`input(_:system:)`).
     package func arguments(
         for tier: AssistantTier,
         model: String?,
         system: String,
-        workspace: String,
-        turn: String
+        workspace: String
     ) -> [String] {
         switch self {
         case .claude:
@@ -87,8 +88,35 @@ package enum AssistantAgent: String, CaseIterable, Sendable {
             return [
                 "-p", "--output-format", "stream-json", "--stream-partial-output", "--mode", "ask", "--trust",
                 "--workspace", workspace,
-            ] + (model.map { ["--model", $0] } ?? []) + [system + "\n\n" + turn]
+            ] + (model.map { ["--model", $0] } ?? [])
         }
+    }
+
+    /// What its standard input is given for `turn`: a line of JSON for each turn of a session, or, for an agent that
+    /// takes one turn a process, `system` and the turn, after which its input ends.
+    package func input(_ turn: String, system: String) -> String {
+        keepsSession ? Self.sessionInput(turn) : system + "\n\n" + turn
+    }
+
+    /// Cursor Agent's permissions, as `.cursor/cli.json` in the folder it runs in: every tool denied, so that what is
+    /// said on a call can't have it read the user's files, run commands, fetch pages or call MCP servers.
+    package static let cursorPermissions = """
+        {"permissions":{"allow":[],"deny":["Read(**)","Write(**)","Shell(**)","Mcp(*:*)","WebFetch(*)"]}}
+
+        """
+
+    /// The environment to run it with: only what it needs to run and sign in, from the app's `environment`, with `path`
+    /// as its PATH, so that it is handed none of the app's other variables, and Claude Code does not take itself for
+    /// part of a session the app may have been started from.
+    package static func environment(from environment: [String: String], path: String) -> [String: String] {
+        let kept = [
+            "HOME", "USER", "LOGNAME", "TMPDIR", "LANG", "ANTHROPIC_API_KEY", "CLAUDE_CONFIG_DIR", "CURSOR_API_KEY",
+            "HTTPS_PROXY", "https_proxy", "HTTP_PROXY", "http_proxy", "NO_PROXY", "no_proxy", "SSL_CERT_FILE",
+            "NODE_EXTRA_CA_CERTS",
+        ]
+        var result = environment.filter { kept.contains($0.key) || $0.key.hasPrefix("LC_") }
+        result["PATH"] = path
+        return result
     }
 
     /// A turn for an agent that keeps a session, as the line of JSON its standard input takes.

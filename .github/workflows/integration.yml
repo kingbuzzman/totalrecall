@@ -130,7 +130,8 @@ jobs:
           exit 1
 
       # On the real Mac, the build folder is kept from one job to the next instead of cached, and everything else
-      # the last job left is cleaned away; all of it for the final build, which is built afresh.
+      # the last job left is cleaned away; all of it for what is published, the final build and the candidate, which
+      # are built afresh, so that nothing an earlier job left ends up in them.
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
@@ -138,8 +139,10 @@ jobs:
 
       - name: Clean the last job away
         if: runner.environment != 'github-hosted'
+        env:
+          CANDIDATE: ${{ github.event_name == 'push' && github.ref == 'refs/heads/next/release' && '1' || '' }}
         run: |
-          if [ "$FINAL" = 1 ]; then
+          if [ "$FINAL" = 1 ] || [ "$CANDIDATE" = 1 ]; then
             git clean -ffdx
           else
             git clean -ffdx --exclude=/build/

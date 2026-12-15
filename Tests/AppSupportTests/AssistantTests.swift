@@ -261,21 +261,22 @@ struct AssistantFeedTests {
 }
 
 struct AssistantAgentTests {
-    @Test func runsClaudeCodeAsASessionWithoutToolsOrTheUsersSetup() {
+    @Test func runsClaudeCodeAsASessionWithoutToolsOrTheUsersSetup() throws {
         let flash = AssistantAgent.claude.arguments(
             for: .flash,
             model: "haiku",
             system: "Be brief.",
-            workspace: "/tmp/w",
-            turn: "ignored"
+            workspace: "/tmp/w"
         )
 
         #expect(AssistantAgent.claude.keepsSession)
         #expect(flash.starts(with: ["-p", "--model", "haiku", "--effort", "low", "--safe-mode", "--tools", ""]))
         #expect(flash.contains("--strict-mcp-config"))
         #expect(flash.contains("--no-session-persistence"))
-        #expect(!flash.contains("ignored"))
         #expect(flash.firstIndex(of: "--system-prompt").map { flash[$0 + 1] } == "Be brief.")
+        let line = AssistantAgent.claude.input("The call", system: "")
+        let input = try JSONSerialization.jsonObject(with: Data(line.utf8))
+        #expect(((input as? [String: Any])?["message"] as? [String: Any])?["content"] as? String == "The call")
         for flag in ["--input-format", "--output-format"] {
             #expect(flash.firstIndex(of: flag).map { flash[$0 + 1] } == "stream-json")
         }
@@ -284,8 +285,7 @@ struct AssistantAgentTests {
             for: .careful,
             model: nil,
             system: "",
-            workspace: "/tmp/w",
-            turn: ""
+            workspace: "/tmp/w"
         )
         #expect(!careful.contains("--model"))
         #expect(!careful.contains("--effort"))
@@ -296,18 +296,45 @@ struct AssistantAgentTests {
             for: .flash,
             model: nil,
             system: "Be brief.",
-            workspace: "/tmp/w",
-            turn: "The call"
+            workspace: "/tmp/w"
         )
 
         #expect(!AssistantAgent.cursor.keepsSession)
         #expect(arguments.firstIndex(of: "--mode").map { arguments[$0 + 1] } == "ask")
         #expect(arguments.firstIndex(of: "--workspace").map { arguments[$0 + 1] } == "/tmp/w")
         #expect(!arguments.contains("--model"))
-        #expect(arguments.last == "Be brief.\n\nThe call")
+        #expect(!arguments.contains { $0.contains("Be brief.") })
+        #expect(AssistantAgent.cursor.input("The call", system: "Be brief.") == "Be brief.\n\nThe call")
         #expect(
-            AssistantAgent.cursor.arguments(for: .careful, model: "gpt-5", system: "", workspace: "/tmp/w", turn: "")
+            AssistantAgent.cursor.arguments(for: .careful, model: "gpt-5", system: "", workspace: "/tmp/w")
                 .contains(["--model", "gpt-5"])
+        )
+    }
+
+    @Test func deniesCursorAgentEveryTool() throws {
+        let json = try JSONSerialization.jsonObject(with: Data(AssistantAgent.cursorPermissions.utf8))
+        let permissions = try #require((json as? [String: Any])?["permissions"] as? [String: [String]])
+        #expect(permissions["allow"]?.isEmpty == true)
+        #expect(
+            Set(permissions["deny"] ?? []) == ["Read(**)", "Write(**)", "Shell(**)", "Mcp(*:*)", "WebFetch(*)"]
+        )
+    }
+
+    @Test func runsTheAgentsWithOnlyWhatTheyNeedOfTheEnvironment() {
+        let environment = AssistantAgent.environment(
+            from: [
+                "HOME": "/Users/me", "LANG": "en_US.UTF-8", "LC_ALL": "C", "CURSOR_API_KEY": "key",
+                "PATH": "/usr/bin", "CLAUDECODE": "1", "CLAUDE_CODE_ENTRYPOINT": "cli", "GITHUB_TOKEN": "secret",
+                "AWS_SECRET_ACCESS_KEY": "secret",
+            ],
+            path: "/opt/homebrew/bin:/usr/bin"
+        )
+
+        #expect(
+            environment == [
+                "HOME": "/Users/me", "LANG": "en_US.UTF-8", "LC_ALL": "C", "CURSOR_API_KEY": "key",
+                "PATH": "/opt/homebrew/bin:/usr/bin",
+            ]
         )
     }
 

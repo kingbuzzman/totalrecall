@@ -39,12 +39,16 @@ final class AgentWorker: @unchecked Sendable {
     private var outputEnded = false
     private var exitStatus: Int32?
 
-    /// Where the agents run: a folder of their own, with nothing in it.
-    private static let workspace: URL = {
-        let folder = FileManager.default.temporaryDirectory.appending(path: "TotalRecall Assistant")
-        try? FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
-        return folder
-    }()
+    /// Where the agents run: a folder of their own, with nothing in it but Cursor Agent's permissions.
+    private static let workspace = FileManager.default.temporaryDirectory.appending(path: "TotalRecall Assistant")
+
+    /// Makes the workspace, its permissions written afresh before each start: an agent is never run without them.
+    private static func prepareWorkspace() throws {
+        let settings = workspace.appending(path: ".cursor")
+        try FileManager.default.createDirectory(at: settings, withIntermediateDirectories: true)
+        try Data(AssistantAgent.cursorPermissions.utf8)
+            .write(to: settings.appending(path: "cli.json"), options: .atomic)
+    }
 
     init(
         agent: AssistantAgent,
@@ -80,16 +84,24 @@ final class AgentWorker: @unchecked Sendable {
             if !continuing {
                 stopProcess()
                 do {
-                    try start(with: message)
+                    try start()
                 } catch {
                     self.turn = nil
                     return report(.failed(turn, "Could not run \(agent.command): \(error.localizedDescription)"))
                 }
             }
-            if agent.keepsSession, let input, let writing {
-                let data = Data(AssistantAgent.sessionInput(message).utf8)
+            if let input, let writing {
+                let data = Data(agent.input(message, system: system).utf8)
+                let ends = !agent.keepsSession
                 // A process gone meanwhile fails the turn as it ends; a write to it fails here, which says no more.
-                writing.async { try? input.write(contentsOf: data) }
+                writing.async {
+                    try? input.write(contentsOf: data)
+                    if ends { try? input.close() }
+                }
+                if ends {
+                    self.input = nil
+                    self.writing = nil
+                }
             }
         }
     }
@@ -102,7 +114,8 @@ final class AgentWorker: @unchecked Sendable {
         }
     }
 
-    private func start(with message: String) throws {
+    private func start() throws {
+        try Self.prepareWorkspace()
         generation += 1
         output = AgentOutput(command: agent.command)
         outputEnded = false
@@ -114,25 +127,21 @@ final class AgentWorker: @unchecked Sendable {
             for: tier,
             model: model,
             system: system,
-            workspace: Self.workspace.path,
-            turn: message
+            workspace: Self.workspace.path
         )
         process.currentDirectoryURL = Self.workspace
-        process.environment = environment
+        process.environment = AssistantAgent.environment(
+            from: ProcessInfo.processInfo.environment,
+            path: executable.path
+        )
         let standardOutput = Pipe()
         let errors = Pipe()
+        let inputPipe = Pipe()
         process.standardOutput = standardOutput
         process.standardError = errors
-        if agent.keepsSession {
-            let inputPipe = Pipe()
-            process.standardInput = inputPipe
-            input = inputPipe.fileHandleForWriting
-            writing = DispatchQueue(label: "local.totalrecall.assistant.input", qos: .utility)
-        } else {
-            process.standardInput = FileHandle.nullDevice
-            input = nil
-            writing = nil
-        }
+        process.standardInput = inputPipe
+        input = inputPipe.fileHandleForWriting
+        writing = DispatchQueue(label: "local.totalrecall.assistant.input", qos: .utility)
         process.terminationHandler = { [weak self] process in
             let status = process.terminationStatus
             self?.queue.async { self?.exited(status, generation: generation) }
@@ -144,17 +153,6 @@ final class AgentWorker: @unchecked Sendable {
         log.info(
             "assistant: started \(self.agent.command, privacy: .public) for the \(String(describing: self.tier), privacy: .public) agent, pid \(process.processIdentifier, privacy: .public)"
         )
-    }
-
-    /// The app's environment, with the PATH the command was found on, and without what would make Claude Code act as
-    /// part of a session the app may have been started from.
-    private var environment: [String: String] {
-        var environment = ProcessInfo.processInfo.environment
-        environment["PATH"] = executable.path
-        for key in environment.keys where key == "CLAUDECODE" || key.hasPrefix("CLAUDE_CODE_") {
-            environment[key] = nil
-        }
-        return environment
     }
 
     /// Reads `handle` to its end on a thread of its own, as `read(2)` gives it, handing each piece to `receive` on
