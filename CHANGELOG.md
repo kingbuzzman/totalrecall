@@ -23,6 +23,8 @@ Each release's notes on GitHub come from its section here (see `.github/workflow
 - Fixed: someone taken for a known person once kept being taken for them; their clips must now agree too.
 - Fixed: identifying speakers could fold you into someone who sounded like you, who then became "You".
 - Fixed: everyone in the room on your microphone was "You"; only you are now, and the others are people of their own (`Mic A`, `Mic B`, … until remembered).
+- Fixed: naming someone after a person they don't sound like, or two people of one name, could make one sound like the other; they're now kept as a voice of their own.
+- Fixed: lines of someone found at the end of a call to be someone else kept their old label; they now go by who they turned out to be.
 - `speakers move-clip` gives a clip to who it is, or to someone new.
 - Fixed: the speech recognizer and speaker identification heard the call with a glitch every 100 ms; clips saved since sound choppy.
 - Short lines of the call heard on your mic ("Happy to be here") are left out of yours, as longer ones were.
@@ -44,6 +46,8 @@ Each release's notes on GitHub come from its section here (see `.github/workflow
 - Settings › Recording › Echo graphs the call and your mic live, before and after echo removal; tune it by hand there. It listens, and draws, only while it can be seen.
 - Assistant (Settings › Assistant, off by default): a small floating window says what the call is about and what you could say next, via `claude` or `cursor-agent`; a flash model answers live, a careful one corrects it.
 - Assistant: its clock button lists what the call has been about, as it went; drag it anywhere, from where Settings › Assistant › Window says it opens.
+- Assistant: the menu shows or hides it while recording.
+- Assistant: a model that fails or hangs is stopped and tried again, saying why in its window; the recording never waits for it.
 - Assistant: how visible it is while not in use is set in Settings › Assistant › Window.
 - Assistant: each model is tried once as you leave its field in Settings › Assistant, which says which version it is, or why it failed.
 - Assistant: a model is a version (`claude-sonnet-5-5`) or a family's latest (`sonnet`), typed or picked from a list.
