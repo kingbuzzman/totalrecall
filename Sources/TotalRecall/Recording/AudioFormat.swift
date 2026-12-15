@@ -1,7 +1,7 @@
 import AVFoundation
 
 /// Every capture is resampled to this rate, and every file is written at it.
-let sampleRate = 48_000.0
+package let sampleRate = 48_000.0
 let monoFormat = AVAudioFormat(standardFormatWithSampleRate: sampleRate, channels: 1)!
 let stereoFormat = AVAudioFormat(standardFormatWithSampleRate: sampleRate, channels: 2)!
 

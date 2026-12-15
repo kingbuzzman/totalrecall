@@ -1,7 +1,7 @@
 #!/bin/bash
 # Runs a test command on a build instrumented for coverage (make coverage builds it) and reports the line coverage of
-# Sources: the profiles of the test bundles plus those of the totalrecall and transcribe binaries the end-to-end tests
-# run. Writes the report to COVERAGE_REPORT (build/coverage): report.txt and html. Fails below COVERAGE_MIN percent.
+# Sources: the profiles of the test bundles plus those of the totalrecall, transcribe and TotalRecallHarness binaries
+# the end-to-end tests run. Writes the report to COVERAGE_REPORT (build/coverage): report.txt and html. Fails below COVERAGE_MIN percent.
 #
 # Usage: scripts/coverage.sh PRODUCTS-DIRECTORY TEST-COMMAND...
 
@@ -26,7 +26,7 @@ fi
 xcrun llvm-profdata merge -sparse -o "$report/coverage.profdata" "$profiles"/*.profraw || exit 2
 objects=("$products/totalrecall")
 # Only files: a bundle's Contents/MacOS can also hold its .dSYM folder.
-for binary in "$products/transcribe" "$products"/*.xctest/Contents/MacOS/*; do
+for binary in "$products/transcribe" "$products/TotalRecallHarness" "$products"/*.xctest/Contents/MacOS/*; do
     if [ -f "$binary" ]; then objects+=(-object "$binary"); fi
 done
 options=(-instr-profile="$report/coverage.profdata" -ignore-filename-regex='/(Tests|build|\.build)/' "${objects[@]}")

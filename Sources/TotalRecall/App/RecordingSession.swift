@@ -27,7 +27,8 @@ package final class RecordingSession {
     /// Encodes the recording into the output file's format as it records, when that needs encoding.
     private let encoder: LiveEncoder?
     private let recorder: Recorder
-    private let systemCapture: SystemAudioCapture
+    private let audio: any AudioHardware
+    private let systemCapture: any RestartableCapture
     private let microphoneCapture: MicrophoneCapture?
     private let supervisor: CaptureSupervisor
     private let status: StatusLine
@@ -56,12 +57,13 @@ package final class RecordingSession {
     /// would otherwise keep each recording's session alive.
     private var stopWatchingDevices: () -> Void = {}
 
-    /// Creates the partial recording and starts the stream, as the destination asks; throws if that fails. Progress
-    /// goes to stderr, with a level meter on a terminal, or, given `messages`, to it, a line at a time. Echo is
-    /// cancelled as `echo` asks, which shows what the canceller does.
+    /// Creates the partial recording and starts the stream, as the destination asks; throws if that fails. Records the
+    /// microphones and system audio of `audio`. Progress goes to stderr, with a level meter on a terminal, or, given
+    /// `messages`, to it, a line at a time. Echo is cancelled as `echo` asks, which shows what the canceller does.
     package init(
         options: Options,
         destination: Destination,
+        audio: any AudioHardware = MacAudio(),
         echo: EchoTuning = EchoTuning(),
         messages: ((String) -> Void)? = nil
     ) throws {
@@ -73,10 +75,14 @@ package final class RecordingSession {
             isolatesSpeakers: options.isolatesSpeakers,
             echo: options.cancelsEcho ? echo : nil
         )
-        let systemCapture = SystemAudioCapture(onSamples: recorder.appendSystem)
+        let systemCapture = audio.systemAudioCapture(onSamples: recorder.appendSystem)
         let microphoneCapture =
             options.includesMicrophone
-            ? MicrophoneCapture(preferredName: options.microphoneQuery, onSamples: recorder.appendMicrophone)
+            ? MicrophoneCapture(
+                preferredName: options.microphoneQuery,
+                audio: audio,
+                onSamples: recorder.appendMicrophone
+            )
             : nil
         let status =
             messages.map {
@@ -90,6 +96,7 @@ package final class RecordingSession {
         isCommandLine = messages == nil
         say = messages.map { write in { write($0 + "\n") } } ?? { fputs($0 + "\n", stderr) }
         self.recorder = recorder
+        self.audio = audio
         self.systemCapture = systemCapture
         self.microphoneCapture = microphoneCapture
         self.status = status
@@ -99,7 +106,8 @@ package final class RecordingSession {
             recorder: recorder,
             systemCapture: systemCapture,
             microphoneCapture: microphoneCapture,
-            announce: status.announce
+            announce: status.announce,
+            isOutputPlaying: { audio.isOutputPlaying() }
         )
         writerTimer = DispatchSource.makeTimerSource(queue: writerQueue)
         captureTimer = DispatchSource.makeTimerSource(queue: captureQueue)
@@ -154,7 +162,7 @@ package final class RecordingSession {
             removePartialRecording()
             throw error
         }
-        stopWatchingDevices = onSystemDeviceChange(queue: captureQueue) { [supervisor] in
+        stopWatchingDevices = audio.onDeviceChange(queue: captureQueue) { [supervisor] in
             supervisor.systemDevicesChanged()
         }
         captureTimer.schedule(deadline: .now() + Self.tickSeconds, repeating: Self.tickSeconds)

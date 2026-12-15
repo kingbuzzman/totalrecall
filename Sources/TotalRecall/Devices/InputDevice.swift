@@ -5,6 +5,11 @@ package struct InputDevice {
     package let id: AudioDeviceID
     package let name: String
 
+    package init(id: AudioDeviceID, name: String) {
+        self.id = id
+        self.name = name
+    }
+
     /// Every device that has at least one input channel.
     package static func all() -> [InputDevice] {
         allDevices()
@@ -14,10 +19,10 @@ package struct InputDevice {
             }
     }
 
-    /// Input devices whose name contains `query`, ignoring case and curly apostrophes.
-    package static func matching(_ query: String) -> [InputDevice] {
+    /// Input devices whose name contains `query`, ignoring case and curly apostrophes, of `devices`.
+    package static func matching(_ query: String, among devices: [InputDevice] = all()) -> [InputDevice] {
         let query = normalizedName(query)
-        return all().filter { normalizedName($0.name).contains(query) }
+        return devices.filter { normalizedName($0.name).contains(query) }
     }
 
     /// The macOS system input, or nil when there is none.

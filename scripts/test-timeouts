@@ -10,14 +10,15 @@ It follows the tests from Swift Testing's event stream, as each starts and ends,
 stops a run whose tests hold up every thread, as a deadlock does, which Swift Testing's own .timeLimit, in whole
 minutes only, can't. swift test hands each test bundle's process a stream file of its own, and copies it into the one
 asked for only once that process has ended, too late to tell a test is stuck: so it follows those files as they are
-written instead, found in the test processes' arguments. It runs no more tests at once than the Mac has cores, so that a test's time counts from when it
+written instead, found in the test processes' arguments. It runs no more tests at once than the Mac has cores, or than
+--width says, such as when several runs share the Mac, so that a test's time counts from when it
 runs rather than from when it was queued behind the others; where Swift Testing says more started anyway, it counts
 no test's time until no more are running, and calls the tests stuck only once none starts or ends for too long.
 
 It fails as loudly when it can't keep the time limits, rather than letting the tests run unwatched: when no test run
 shows up in the stream, the stream is another version than it reads, or a timeout tag doesn't read as one.
 
-Usage: scripts/test-timeouts [--seconds SECONDS] swift test [ARGUMENTS...]
+Usage: scripts/test-timeouts [--seconds SECONDS] [--width TESTS] swift test [ARGUMENTS...]
 """
 
 import json
@@ -209,22 +210,25 @@ class BundleStreams:
 
 def main(arguments):
     seconds = DEFAULT_SECONDS
-    if arguments[:1] == ["--seconds"]:
-        seconds = int(arguments[1])
+    width = os.cpu_count() or 1
+    while arguments[:1] in (["--seconds"], ["--width"]):
+        if arguments[0] == "--seconds":
+            seconds = int(arguments[1])
+        else:
+            width = max(1, int(arguments[1]))
         arguments = arguments[2:]
     if not arguments:
         print(__doc__.strip().splitlines()[-1], file=sys.stderr)
         return 2
-    return run(arguments, seconds)
+    return run(arguments, seconds, width)
 
 
-def run(command, seconds):
+def run(command, seconds, width):
     with tempfile.TemporaryDirectory(prefix=f"{NAME}.") as directory:
         stream = os.path.join(directory, "events")
         os.mkfifo(stream)
         # Open for writing too, so it never reads an end of the stream: each test process writes to it in turn.
         descriptor = os.open(stream, os.O_RDWR | os.O_NONBLOCK)
-        width = os.cpu_count() or 1
         try:
             process = subprocess.Popen(
                 command

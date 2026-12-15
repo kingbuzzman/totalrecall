@@ -17,14 +17,16 @@ final class TotalRecallProcess {
         self.output = output
         log = output.appendingPathExtension("log")
         FileManager.default.createFile(atPath: log.path, contents: nil)
-        process.executableURL = TestEnvironment.totalrecall
+        // On the test's rig, which says what runs totalrecall; the released totalrecall without one.
+        let command = AudioRig.current?.command ?? (executable: TestEnvironment.totalrecall, arguments: [])
+        process.executableURL = command.executable
         let destination =
             switch (standardOutput, savesFile) {
             case (nil, _): [output.path]
             case (_, false): ["-"]
             case (_, true): [output.path, "--stream"]
             }
-        process.arguments = ["--force"] + arguments + destination
+        process.arguments = command.arguments + ["--force"] + arguments + destination
         process.standardError = try FileHandle(forWritingTo: log)
         process.standardOutput = standardOutput ?? FileHandle.nullDevice
         try process.run()

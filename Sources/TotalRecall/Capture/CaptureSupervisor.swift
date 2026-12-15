@@ -18,13 +18,13 @@ final class CaptureSupervisor {
     private var devicesChanged = false
     private var systemIsIdle = false
 
-    /// `isOutputPlaying` tells whether any app plays audio, and defaults to the real devices.
+    /// `isOutputPlaying` tells whether anything plays that the system capture hears.
     init(
         recorder: Recorder,
         systemCapture: any RestartableCapture,
         microphoneCapture: MicrophoneCapture?,
         announce: @escaping (String) -> Void,
-        isOutputPlaying: @escaping () -> Bool = isAnyOutputPlaying
+        isOutputPlaying: @escaping () -> Bool
     ) {
         self.recorder = recorder
         self.systemCapture = systemCapture

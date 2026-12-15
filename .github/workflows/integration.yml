@@ -273,8 +273,11 @@ jobs:
           exit "$(cat "$RUNNER_TEMP/ffmpeg.status")"
 
       # Every test, once, on the instrumented build, and the coverage of that run: fails if a test does, or below the
-      # coverage the Makefile asks for.
+      # coverage the Makefile asks for. The recording tests hear the Mac as a user's: every process's audio, and the
+      # macOS system input (AUDIO_TESTS=real), as what is released must.
       - name: Run the tests and check coverage
+        env:
+          AUDIO_TESTS: real
         run: RESULTS="$PWD/build/test-results" make coverage
 
       - name: Diagnostics

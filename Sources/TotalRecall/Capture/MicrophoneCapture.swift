@@ -72,18 +72,32 @@ final class MicrophoneCapture {
         var unjudged: [Double] = []
     }
 
-    /// `onSamples` is called on a Core Audio thread, only for the session being recorded. `findTarget`, the session
-    /// factories and `canUseVoiceProcessing` default to the real devices; voice processing is tried only on built-in
-    /// microphones, the ones seen silenced, as a trial on a quiet headset could take over and duck audio for nothing.
+    /// Records the microphones of `audio`. `onSamples` is called on the session's thread, only for the session being
+    /// recorded.
+    convenience init(preferredName: String?, audio: any AudioHardware, onSamples: @escaping MicrophoneAudioHandler) {
+        self.init(
+            preferredName: preferredName,
+            onSamples: onSamples,
+            findTarget: { audio.microphoneTarget(preferredName: $0) },
+            makeSession: {
+                try audio.microphoneSession(of: $0, id: $1, voiceProcessing: false, onSamples: $2, onDeviceChange: $3)
+            },
+            makeVoiceProcessingSession: {
+                try audio.microphoneSession(of: $0, id: $1, voiceProcessing: true, onSamples: $2, onDeviceChange: $3)
+            },
+            canUseVoiceProcessing: { audio.canUseVoiceProcessing($0) }
+        )
+    }
+
+    /// `onSamples` is called on the session's thread, only for the session being recorded. `findTarget` finds the
+    /// device to record given the preferred one's name.
     init(
         preferredName: String?,
         onSamples: @escaping MicrophoneAudioHandler,
-        findTarget: @escaping (String?) -> InputDevice? = MicrophoneCapture.systemTarget,
-        makeSession: @escaping SessionFactory = MicrophoneSession.init,
-        makeVoiceProcessingSession: @escaping SessionFactory = VoiceProcessingStarter.shared.guarding(
-            VoiceProcessingSession.init
-        ),
-        canUseVoiceProcessing: @escaping (InputDevice) -> Bool = { $0.isBuiltIn }
+        findTarget: @escaping (String?) -> InputDevice?,
+        makeSession: @escaping SessionFactory,
+        makeVoiceProcessingSession: @escaping SessionFactory,
+        canUseVoiceProcessing: @escaping (InputDevice) -> Bool
     ) {
         self.preferredName = preferredName
         self.onSamples = onSamples
@@ -104,12 +118,6 @@ final class MicrophoneCapture {
 
     func targetDevice() -> InputDevice? {
         findTarget(preferredName)
-    }
-
-    /// The preferred microphone when it is present, otherwise the system input.
-    static func systemTarget(preferredName: String?) -> InputDevice? {
-        if let preferredName, let preferred = InputDevice.matching(preferredName).first { return preferred }
-        return InputDevice.systemInput()
     }
 
     /// Starts recording the target device. While another device is recording, the new one waits as pending. A device

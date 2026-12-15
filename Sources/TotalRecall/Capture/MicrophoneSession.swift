@@ -4,10 +4,10 @@ import Shared
 
 /// Receives each captured buffer, resampled to mono, with the host time of its first frame and the ID of the
 /// `MicrophoneSession` that captured it.
-typealias MicrophoneAudioHandler = (_ samples: [Float], _ hostTime: UInt64, _ sessionID: Int) -> Void
+package typealias MicrophoneAudioHandler = (_ samples: [Float], _ hostTime: UInt64, _ sessionID: Int) -> Void
 
 /// One capture of a single input device, as `MicrophoneCapture` switches between them.
-protocol MicrophoneCaptureSession: AnyObject {
+package protocol MicrophoneCaptureSession: AnyObject {
     var device: InputDevice { get }
     var id: Int { get }
     /// When it started, in `uptimeSeconds()`.

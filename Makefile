@@ -169,14 +169,38 @@ test: $(TOOLS) $(SPEEXDSP)/lib/libspeexdsp.a $(if $(TESTS),,test-scripts)
 	$(STRICT) swift build $(SWIFTPM) --build-tests
 	MallocScribble=1 $(UNBUFFERED) $(TIMED) swift test $(SWIFTPM) --skip-build $(if $(TESTS),--filter '$(TESTS)') </dev/null
 
+# The tests COPIES times at once, on one build, as make test runs them, such as to find a test that fails now and then:
+# make test-parallel COPIES=3 TESTS=RecordingTests. The recording tests record on made-up hardware (AUDIO_TESTS=virtual,
+# see Tests/IntegrationTests/Support/AudioRig.swift), which any number share; the Mac's cores are shared out between
+# the copies. Each copy's recordings, logs and output go in build/test-results/copy-N; it says which copies failed.
+COPIES ?= 2
+test-parallel: $(TOOLS) $(SPEEXDSP)/lib/libspeexdsp.a
+	$(STRICT) swift build $(SWIFTPM) --build-tests
+	@width=$$(( $$(sysctl -n hw.ncpu) / $(COPIES) )); pids=; \
+	for copy in $$(seq $(COPIES)); do \
+		results=$(CURDIR)/$(BUILD)/test-results/copy-$$copy; rm -rf $$results; mkdir -p $$results; \
+		AUDIO_TESTS=virtual RESULTS=$$results MallocScribble=1 scripts/test-timeouts --seconds $(TEST_SECONDS) \
+			--width $$width swift test $(SWIFTPM) --skip-build --ignore-lock $(if $(TESTS),--filter '$(TESTS)') \
+			</dev/null >$$results/output.txt 2>&1 & pids="$$pids $$!"; \
+	done; \
+	echo "running $(COPIES) copies of the tests; each writes build/test-results/copy-N/output.txt"; \
+	failed=0; copy=0; \
+	for pid in $$pids; do \
+		copy=$$((copy + 1)); \
+		if wait $$pid; then echo "copy $$copy passed"; \
+		else echo "copy $$copy failed: see $(BUILD)/test-results/copy-$$copy/output.txt"; failed=1; fi; \
+	done; \
+	exit $$failed
+
 # The tests of scripts/, such as record-meetings, with stand-ins for the tools it runs. Silent unless one fails: the
 # scripts and the stand-ins print as they would for real, which says nothing when the tests pass.
 test-scripts:
 	@output=$$(python3 -m unittest discover --start-directory Tests/Scripts 2>&1) || { echo "$$output"; exit 1; }
 
-# The tests again, on the build instrumented for coverage; fails below COVERAGE_MIN. Takes TESTS like make test.
+# The tests again, on the build instrumented for coverage; fails below COVERAGE_MIN. Takes TESTS like make test. The
+# recording tests run on the Mac's own audio, as on CI, unless AUDIO_TESTS says otherwise, so the captures count.
 coverage: coverage-build $(if $(TESTS),,test-scripts)
-	COVERAGE_MIN=$(COVERAGE_MIN) COVERAGE_REPORT=$(COVERAGE_REPORT) scripts/coverage.sh "$$($(MAKE) -s coverage-bin)" \
+	AUDIO_TESTS=$${AUDIO_TESTS:-real} COVERAGE_MIN=$(COVERAGE_MIN) COVERAGE_REPORT=$(COVERAGE_REPORT) scripts/coverage.sh "$$($(MAKE) -s coverage-bin)" \
 		$(UNBUFFERED) $(TIMED) swift test --skip-build $(COVERAGE_FLAGS) $(if $(TESTS),--filter '$(TESTS)') </dev/null
 
 coverage-build: $(SOURCES) $(SPEAKER_MODEL_FILES) $(BUILD)/TotalRecall/Info.plist $(SPEEXDSP)/lib/libspeexdsp.a
@@ -215,4 +239,4 @@ install-app: $(APP)
 clean:
 	rm -rf $(BUILD)
 
-.PHONY: all build build-app totalrecall transcribe release test test-scripts coverage coverage-build coverage-bin format lint install install-app clean
+.PHONY: all build build-app totalrecall transcribe release test test-parallel test-scripts coverage coverage-build coverage-bin format lint install install-app clean

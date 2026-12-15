@@ -34,7 +34,7 @@ struct RecordingTests {
             "--no-echo-cancellation"
         )
         try await Task.sleep(for: .seconds(2))
-        try AudioDevices.setDefaultInput(micB.name)
+        try rig.selectSystemInput(micB)
         try await Task.sleep(for: .seconds(4))
         expectSaved(await recording.stop(), recording)
 
@@ -52,7 +52,7 @@ struct RecordingTests {
             "--no-echo-cancellation"
         )
         try await Task.sleep(for: .seconds(1.5))
-        try AudioDevices.setDefaultInput(micB.name)
+        try rig.selectSystemInput(micB)
         try await Task.sleep(for: .seconds(5))
         expectSaved(await recording.stop(), recording)
 
@@ -70,9 +70,9 @@ struct RecordingTests {
             rig.micA.name
         )
         try await Task.sleep(for: .seconds(2))
-        try await AudioDevices.setSampleRate(44_100, of: rig.micA.name)
+        try await rig.setSampleRate(44_100, of: rig.micA)
         try await Task.sleep(for: .seconds(2))
-        try await AudioDevices.setSampleRate(48_000, of: rig.micA.name)
+        try await rig.setSampleRate(48_000, of: rig.micA)
         try await Task.sleep(for: .seconds(3))
         expectSaved(await recording.stop(), recording)
 
@@ -111,12 +111,12 @@ struct RecordingTests {
             "--no-echo-cancellation"
         )
         for _ in 1...10 {
-            try AudioDevices.setDefaultInput(micB.name)
+            try rig.selectSystemInput(micB)
             try await Task.sleep(for: .seconds(0.15))
-            try AudioDevices.setDefaultInput(rig.micA.name)
+            try rig.selectSystemInput(rig.micA)
             try await Task.sleep(for: .seconds(0.15))
         }
-        try AudioDevices.setDefaultInput(micB.name)
+        try rig.selectSystemInput(micB)
         try await Task.sleep(for: .seconds(3))
         expectSaved(await recording.stop(), recording)
 
@@ -137,7 +137,7 @@ struct RecordingTests {
             name: "audiolab echo",
             tracks: [ClickTrack(pitch: Pitch.micB), echoTrack]
         )
-        try AudioDevices.setDefaultInput(echoMic.name)
+        try rig.selectSystemInput(echoMic)
 
         let raw = try await TotalRecallProcess.record(
             to: TestEnvironment.result("echo-raw.wav"),

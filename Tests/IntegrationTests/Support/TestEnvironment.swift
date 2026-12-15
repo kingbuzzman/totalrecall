@@ -11,6 +11,10 @@ enum TestEnvironment {
     /// instrumented builds of make coverage.
     static let totalrecall = executable(named: "totalrecall", override: "TOTALRECALL")
     static let transcribe = executable(named: "transcribe", override: "TRANSCRIBE")
+    /// totalrecall on made-up hardware (see `AudioTestMode.virtual`), built next to the test bundle, as the integration
+    /// tests depend on it.
+    static let harness = Bundle(for: TotalRecallProcess.self).bundleURL.deletingLastPathComponent()
+        .appendingPathComponent("TotalRecallHarness")
 
     static let version = (try? String(contentsOf: root.appendingPathComponent("VERSION"), encoding: .utf8))?
         .trimmingCharacters(in: .whitespacesAndNewlines)

@@ -3,7 +3,7 @@ import Foundation
 
 /// A 10 ms tone burst every 100 ms, phase-locked to the host clock, so every device that plays one shares a time grid
 /// and a recording can be checked for lost audio, silence and channel sync whichever device produced it.
-package struct ClickTrack: Sendable {
+package struct ClickTrack: Codable, Equatable, Sendable {
     package static let burstSeconds = 0.010
     package static let intervalSeconds = 0.1
 
@@ -32,6 +32,20 @@ package struct ClickTrack: Sendable {
         self.pitch = pitch
         offsetSeconds = offset
         self.amplitude = amplitude
+    }
+
+    /// `tracks` mixed, `count` frames at `sampleRate` from `startSeconds` of host time, silent before `silentUntil`.
+    package static func mix(
+        _ tracks: [ClickTrack],
+        from startSeconds: Double,
+        count: Int,
+        sampleRate: Double,
+        silentUntil: Double = 0
+    ) -> [Float] {
+        (0..<count).map { frame in
+            let seconds = startSeconds + Double(frame) / sampleRate
+            return seconds < silentUntil ? 0 : tracks.reduce(0) { $0 + $1.sample(at: seconds) }
+        }
     }
 
     func sample(at seconds: Double) -> Float {
@@ -106,6 +120,15 @@ package final class ClickPlayer: @unchecked Sendable {
     }
 }
 
-func hostSeconds(_ hostTime: UInt64) -> Double {
+package func hostSeconds(_ hostTime: UInt64) -> Double {
     Double(AudioConvertHostTimeToNanos(hostTime)) / 1e9
+}
+
+package func hostTime(seconds: Double) -> UInt64 {
+    AudioConvertNanosToHostTime(UInt64(seconds * 1e9))
+}
+
+/// The host time now, in seconds, the clock click tracks are locked to.
+package func hostSecondsNow() -> Double {
+    hostSeconds(AudioGetCurrentHostTime())
 }

@@ -99,6 +99,14 @@ class TestTimeoutsTests(unittest.TestCase):
         self.assertIn("timed out: Probe.hangs()", result.stderr)
         self.assertFalse(is_running(result.stand_in))
 
+    def test_runs_no_more_tests_at_once_than_width_says(self):
+        result = run_tests(
+            ["open", *started_run(test("Probe.busy()", tags=[".timeout10s"]), test("Probe.queued()")),
+             started("Probe.busy()"), started("Probe.queued()"), 2, ended("Probe.busy()"), ended("Probe.queued()")],
+            width=1,
+        )
+        self.assertEqual(result.returncode, 0, result.stderr)
+
     def test_stops_the_tests_when_none_starts_or_ends_while_more_are_running_than_run_at_once(self):
         stuck = [f"Probe.stuck{n}()" for n in range(WIDTH + 1)]
         result = run_tests(
@@ -147,9 +155,9 @@ class TestTimeoutsTests(unittest.TestCase):
         self.assertIn("is tagged .timeout1m, which isn't a timeout", result.stderr)
 
 
-def run_tests(steps, exit=0, relayed=False):
-    """Runs the script on the stand-in playing `steps`, with a limit of 1 s a test; the result has the process ID of
-    the one playing them."""
+def run_tests(steps, exit=0, relayed=False, width=None):
+    """Runs the script on the stand-in playing `steps`, with a limit of 1 s a test, and `width` tests at once if given;
+    the result has the process ID of the one playing them."""
     with tempfile.TemporaryDirectory() as directory:
         directory = Path(directory)
         stand_in = directory / "swift-test.py"
@@ -157,7 +165,8 @@ def run_tests(steps, exit=0, relayed=False):
         scenario = directory / "scenario.json"
         scenario.write_text(json.dumps({"steps": steps, "exit": exit, "relayed": relayed}))
         result = subprocess.run(
-            [str(SCRIPT), "--seconds", "1", sys.executable, str(stand_in), str(scenario)],
+            [str(SCRIPT), "--seconds", "1", *(["--width", str(width)] if width else []), sys.executable,
+             str(stand_in), str(scenario)],
             capture_output=True,
             text=True,
             timeout=60,

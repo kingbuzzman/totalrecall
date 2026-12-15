@@ -31,12 +31,21 @@ let package = Package(
         .target(name: "AudioLab", path: "Tests/AudioLab"),
         // Plays the integration tests' fake speakers and microphones, each in a process of its own.
         .executableTarget(name: "AudioLabPlayer", dependencies: ["AudioLab"], path: "Tests/AudioLabPlayer"),
+        // totalrecall on audio hardware the integration tests make up, so that any number of them record at once.
+        .executableTarget(
+            name: "TotalRecallHarness",
+            dependencies: ["TotalRecall", "AudioLab"],
+            path: "Tests/TotalRecallHarness"
+        ),
         .testTarget(name: "SharedTests", dependencies: ["Shared", "AudioLab"]),
         .testTarget(name: "TotalRecallTests", dependencies: ["TotalRecall", "Shared"]),
         .testTarget(name: "TranscribeTests", dependencies: ["Transcribe", "AudioLab", "Shared"]),
         .testTarget(name: "AudioLabTests", dependencies: ["AudioLab"]),
         .testTarget(name: "AppSupportTests", dependencies: ["AppSupport"]),
-        .testTarget(name: "IntegrationTests", dependencies: ["AudioLab", "AudioLabPlayer", "Shared"]),
+        .testTarget(
+            name: "IntegrationTests",
+            dependencies: ["AudioLab", "AudioLabPlayer", "TotalRecallHarness", "Shared"]
+        ),
     ]
 )
 

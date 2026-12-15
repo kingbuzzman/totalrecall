@@ -82,7 +82,7 @@ each with a small command-line target on top, so the menu bar app runs both in i
 | Folder | Contents |
 | --- | --- |
 | `TotalRecall/` | The recorder library (layout below), and `totalrecall`'s `Info.plist` |
-| `TotalRecallCommand/` | `totalrecall`'s entry point, and the only code that exits: parses options, checks the output and permissions, starts the session, saves on a stop signal |
+| `TotalRecallCommand/` | `totalrecall`'s entry point: the command-line tool (`runCommandLine` in `TotalRecall/App/`) on the Mac's audio |
 | `Transcribe/` | The transcriber library: `CommandLine/` (arguments and the tool), `Transcription/` (what the tool and the app share: audio sources, one recognizer per speaker, the echo filter, the transcript printer), and `Speakers/` (telling people apart by voice, and the database of those remembered) |
 | `TranscribeCommand/` | `transcribe`'s entry point |
 | `TotalRecallApp/` | The menu bar app: `Model/` (`AppModel`, notifications, today's meetings from Calendar.app through EventKit, and `RecordingEngine`, which records and transcribes as `record-meetings` pipes the tools, but streaming through a pipe in the same process), `Menu/`, `Transcript/`, `Settings/` and `Windows/` |
@@ -94,10 +94,10 @@ Inside `TotalRecall/`, each folder is a layer that only uses the ones below it:
 
 | Folder | Contents |
 | --- | --- |
-| `App/` | Command-line options, the recording session (startup, writer timer, saving), stop signals, status output |
+| `App/` | The command-line tool and its options, and the only code that exits: it checks the output and permissions, starts the session, saves on a stop signal; the recording session (startup, writer timer, saving), status output |
 | `Capture/` | System-audio tap, microphone capture with make-before-break switching, and the supervisor that restarts stalled captures |
 | `Recording/` | Per-channel timelines, echo cancellation, the file or stream it writes to, the live encoder, and export to the final format |
-| `Devices/` | Core Audio property helpers, input-device discovery, the microphone and system audio permissions |
+| `Devices/` | `AudioHardware`, all a recording asks of the hardware, and `MacAudio`, the Mac's own through Core Audio; Core Audio property helpers, input-device discovery, the microphone and system audio permissions |
 
 `TOTALRECALL_RAW=1` also saves the unprocessed mic and system audio as `<output>.raw.caf`, for tuning the processing
 against real recordings.
@@ -109,7 +109,7 @@ extension (`AppModel+Notifications.swift`, `Date+ShortTime.swift`), or after the
 `totalrecall`, `transcribe` and the app log to one place: `log show --predicate 'subsystem == "local.totalrecall"'
 --last 1d` shows their failures, which macOS keeps; `log stream` with `--info` shows everything as it happens.
 
-Code below `main.swift` reports failures by throwing. Formatting follows `.swift-format`: run `make format` to apply it
+Code below the command-line tools (`runCommandLine`) reports failures by throwing. Formatting follows `.swift-format`: run `make format` to apply it
 and `make lint` to check it. `make lint` also checks the GitHub workflows for security problems with
 [zizmor](https://docs.zizmor.sh), run through `pipx` (`brew install pipx`) at the version the Makefile pins.
 
@@ -118,6 +118,7 @@ and `make lint` to check it. `make lint` also checks the GitHub workflows for se
 ```sh
 make test                          # everything, a 2-minute drift test included; needs what is below
 make test TESTS=RecorderTests      # a subset (a swift test --filter)
+make test-parallel COPIES=3 TESTS=RecordingTests  # several runs at once, on one build
 make coverage                      # the same tests on a build instrumented for coverage
 ```
 
@@ -134,29 +135,46 @@ The tests use [Swift Testing](https://developer.apple.com/documentation/testing)
 | `TranscribeTests` | transcribe's logic: arguments, speaker detection, mixing, the transcript and its live line, language picking, audio sources |
 | `SharedTests` | The WAV stream writer and reader, including malformed streams |
 | `AudioLabTests` | The click-track analysis the end-to-end tests rely on, and the player tool's failures |
-| `IntegrationTests` | The release binaries end to end: totalrecall's command line, transcribe on speech from `say`, and totalrecall recording through fake audio devices |
+| `IntegrationTests` | The binaries end to end: totalrecall's command line, transcribe on speech from `say`, and totalrecall recording on made-up or fake audio devices |
 
-The recording tests need no microphone or speakers, only three BlackHole loopback devices, so they run the same way
-locally and on headless CI machines:
+The recording tests play click tracks into fake microphones and speakers, and check what totalrecall records of them.
+Every click track is locked to the host clock, so the analysis can find every click in a recording and report lost
+audio, silence, which mic was recorded when, and drift between the channels, in milliseconds. Fake mics can appear,
+disappear, become the system input, change sample rate, or stay silent for a while before delivering audio, which is
+how AirPods look to totalrecall. The tests cover recording, switching to a new or slow-starting input, sample-rate
+changes, a preferred `--mic` disappearing and returning, rapid switching, echo cancellation, every stop signal, hard
+kills, every output format, mixed channels, system audio only, and streaming to stdout. Recordings and logs are kept in
+`build/test-results`.
 
-```sh
-brew install --cask blackhole-2ch blackhole-16ch blackhole-64ch
-```
+### Virtual and real audio
 
-Without them those tests fail. `Tests/AudioLab` creates fake microphones, each a
-temporary aggregate device wrapping a BlackHole device that the tests play a click track into. Every click track, the
-speakers' included, plays from a process of its own (`Tests/AudioLabPlayer`): totalrecall's system-audio tap, which
-records what every process plays, lost the speakers' clicks when they all played from the test process. Fake mics can
-appear, disappear, become the system input, change sample rate, or stay silent for a while before delivering audio,
-which is how AirPods look to totalrecall. Every click track is locked to the system clock, so the analysis can find
-every click in a recording and report lost audio, silence, which mic was recorded when, and drift between the channels,
-in milliseconds. The tests cover recording, switching to a new or slow-starting input, sample-rate changes, a preferred
-`--mic` disappearing and returning, rapid switching, echo cancellation, every stop signal, hard kills, every output
-format, mixed channels, system audio only, and streaming to stdout. Each test switches the system input and output to
-the test devices and restores them afterwards. Recordings and logs are kept in `build/test-results`.
+The recording tests run one of two ways, as `AUDIO_TESTS` says:
+
+- **Virtual**, the default: `Tests/TotalRecallHarness`, a test executable, runs totalrecall's command-line tool on
+  `VirtualAudio`, an `AudioHardware` of its own whose microphones and system audio are made up from a file the test
+  writes and changes as it goes (`VirtualAudioWorld`). Everything above the hardware is the tool's own: the options,
+  the microphone switching, the recorder, echo cancellation, encoding, stop signals and saving. It uses nothing of the
+  Mac's audio, so it needs no devices installed and no permission granted, leaves the Mac's sound settings alone, and
+  any number of runs record at once.
+- **Real**, `AUDIO_TESTS=real`: the released `totalrecall` on the Mac's own audio, through Core Audio. `Tests/AudioLab`
+  makes each fake microphone a temporary aggregate device wrapping a BlackHole loopback device that a click track plays
+  into, and plays the speakers' clicks on another; each test switches the system input and output to them, and
+  restores them afterwards. Every click track plays from a process of its own (`Tests/AudioLabPlayer`): totalrecall's
+  system-audio tap, which records what every process plays, lost the speakers' clicks when they all played from the
+  test process. One run at a time. This is what CI runs, and what to run when a change touches the captures, the tap
+  or following the system input. It needs three BlackHole devices, and fails without them:
+
+  ```sh
+  brew install --cask blackhole-2ch blackhole-16ch blackhole-64ch
+  ```
+
+`make test-parallel COPIES=3 TESTS=RecordingTests` runs the tests three times at once, virtual, on one build (SwiftPM's
+lock on it is skipped, as the copies only read it), each copy with its recordings, logs and output in
+`build/test-results/copy-N`, sharing out the Mac's cores between them for the time limits (`scripts/test-timeouts
+--width`). Without it, two `make test` at once take turns, as SwiftPM lets one at a time use the build.
 
 `make coverage` builds the tools and the tests once with coverage instrumentation, runs the tests with the end-to-end
-ones on those builds, prints line coverage per file, writes an HTML report to `build/coverage/html`, and fails if
+ones on those builds, the recording tests on real audio, as CI runs them, unless `AUDIO_TESTS` says otherwise, prints line coverage per file, writes an HTML report to `build/coverage/html`, and fails if
 coverage drops below `COVERAGE_MIN` percent (75, set in the `Makefile`).
 
 CI (`.github/workflows/integration.yml`) runs `make test` and `make coverage` on GitHub's macOS runners, shows the
@@ -203,9 +221,9 @@ checks that it reaches this repository's runners and no other's, and saves the s
 first whenever the last token may have expired. When the Mac is not up, or the token has expired, `plan` fails and says
 so: start `scripts/ci-runner`, then re-run the failed jobs.
 
-Known limit: totalrecall's system-audio capture also hears the fake mics' playback, so echo cancellation sees the
-"voice" in its reference signal. The echo test therefore checks only that echo is reduced, not that the voice is
-untouched.
+Known limit: with real audio, totalrecall's system-audio capture also hears the fake mics' playback, so echo
+cancellation sees the "voice" in its reference signal. The echo test therefore checks only that echo is reduced, not
+that the voice is untouched.
 
 ## Releasing
 

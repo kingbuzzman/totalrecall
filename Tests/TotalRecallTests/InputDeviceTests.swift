@@ -30,14 +30,14 @@ struct InputDeviceTests {
     @Test func picksTheSystemInputWhenThePreferredMicIsMissing() throws {
         let systemInput = try #require(InputDevice.systemInput())
 
-        #expect(MicrophoneCapture.systemTarget(preferredName: nil)?.id == systemInput.id)
-        #expect(MicrophoneCapture.systemTarget(preferredName: "no such microphone")?.id == systemInput.id)
+        #expect(MacAudio().microphoneTarget(preferredName: nil)?.id == systemInput.id)
+        #expect(MacAudio().microphoneTarget(preferredName: "no such microphone")?.id == systemInput.id)
     }
 
     @Test func picksThePreferredMicWhenPresent() throws {
         let device = try #require(InputDevice.all().last)
 
-        #expect(MicrophoneCapture.systemTarget(preferredName: device.name)?.id == device.id)
+        #expect(MacAudio().microphoneTarget(preferredName: device.name)?.id == device.id)
     }
 }
 
