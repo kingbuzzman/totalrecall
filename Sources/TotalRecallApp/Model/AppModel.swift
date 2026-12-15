@@ -30,6 +30,8 @@ final class AppModel {
     /// are someone else's, while it is, and its work (see AppModel+Speakers.swift).
     var shown = ShownTranscript()
     var voiceSearch: VoiceSearch?
+    /// The transcripts recordings are still writing, which are not to be changed in their files.
+    @ObservationIgnored var transcriptsBeingWritten = TranscriptsBeingWritten()
     @ObservationIgnored var voiceSearchTask: Task<Void, Never>?
     let speech = SpeechModels()
     /// Recordings being saved, and transcripts going on, the one being recorded included, as `showProgress()` sets them.
@@ -267,8 +269,10 @@ final class AppModel {
         case .voiceProcessing(let isOn):
             if isLatest { usesVoiceProcessing = isOn }
         case .transcriptStarted(let url):
+            transcriptsBeingWritten.started(url, by: id)
             if isLatest, shown.opened == nil { shown.file = url }
         case .transcriptFinished(let error):
+            transcriptsBeingWritten.finished(by: id)
             if isLatest { transcriptEnded() }
             if let error {
                 log.error("transcript stopped: \(error, privacy: .public)")

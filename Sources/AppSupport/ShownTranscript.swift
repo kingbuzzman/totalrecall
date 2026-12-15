@@ -48,3 +48,32 @@ package struct ShownTranscript: Equatable, Sendable {
         isFinished && file != nil && search.map { $0.stage == .needsOthers } ?? true
     }
 }
+
+/// The transcripts that recordings are still writing, by recording: the latest recording's, and any earlier one's still
+/// finishing. Who said the lines of one of them must not be changed in its file: the change would put a new file in its
+/// place, so that the lines written after it went to the old one, lost, and the change itself would be written over
+/// once the call is over and the transcript is written again (see `transcribeLive`).
+package struct TranscriptsBeingWritten: Sendable {
+    private var files: [Int: String] = [:]
+
+    package init() {}
+
+    /// Recording `recording` started writing its transcript into `file`.
+    package mutating func started(_ file: URL, by recording: Int) {
+        files[recording] = Self.key(file)
+    }
+
+    /// Recording `recording`'s transcript is written for good, complete or stopped short.
+    package mutating func finished(by recording: Int) {
+        files[recording] = nil
+    }
+
+    /// Whether a recording is still writing `file`, however its path is spelled.
+    package func contains(_ file: URL) -> Bool {
+        files.values.contains(Self.key(file))
+    }
+
+    private static func key(_ file: URL) -> String {
+        file.standardizedFileURL.resolvingSymlinksInPath().path
+    }
+}

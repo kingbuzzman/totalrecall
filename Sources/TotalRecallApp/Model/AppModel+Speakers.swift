@@ -84,6 +84,12 @@ extension AppModel {
     /// Lines of "You", of whoever is remembered as you, or of someone not remembered on your microphone ("Mic A"), are
     /// yours.
     func openTranscript(_ url: URL) {
+        guard !transcriptsBeingWritten.contains(url) else {
+            lastMessage =
+                "\(url.lastPathComponent) is still being written: open it to change who said its lines once its "
+                + "transcript is complete."
+            return
+        }
         let text: String
         do {
             text = try String(contentsOf: url, encoding: .utf8)
@@ -136,6 +142,11 @@ extension AppModel {
     /// written.
     private func write(_ lines: [TranscriptLine]) -> Bool {
         guard let file = shown.file else { return false }
+        // Never over a transcript still being written: what it writes next would be lost, and this change with it.
+        guard !transcriptsBeingWritten.contains(file) else {
+            lastMessage = "\(file.lastPathComponent) is still being written: change it once its transcript is complete."
+            return false
+        }
         do {
             guard try TranscriptFile.rewrite(file, from: transcript, to: lines) else {
                 lastMessage = "\(file.lastPathComponent) changed since it was read: open it again to change it."

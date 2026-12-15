@@ -111,3 +111,30 @@ struct ShownTranscriptTests {
         #expect(!ShownTranscript(isFinished: true).canChangeSpeakers(searching: nil))
     }
 }
+
+/// The transcripts recordings are still writing, which are not changed in their files.
+struct TranscriptsBeingWrittenTests {
+    @Test func holdsEachRecordingsTranscriptUntilItIsWrittenForGood() throws {
+        let folder = FileManager.default.temporaryDirectory.appending(path: "being-written-\(UUID())")
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let first = folder.appending(path: "transcript.txt")
+        let second = folder.appending(path: "transcript-2.txt")
+        var written = TranscriptsBeingWritten()
+
+        written.started(first, by: 1)
+        written.started(second, by: 2)
+        #expect(written.contains(first))
+        // However its path is spelled, as an open panel may give it.
+        #expect(written.contains(folder.appending(path: "sub/../transcript.txt")))
+        #expect(written.contains(first.resolvingSymlinksInPath()))
+        #expect(!written.contains(folder.appending(path: "transcript-3.txt")))
+
+        // The earlier recording's transcript finishing leaves the latest's held.
+        written.finished(by: 1)
+        #expect(!written.contains(first))
+        #expect(written.contains(second))
+        written.finished(by: 2)
+        #expect(!written.contains(second))
+    }
+}
