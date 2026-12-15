@@ -226,8 +226,11 @@ for a pull request, its branch is in this repository rather than a fork. Set up 
 The 10-second check asks GitHub whether the runner is online, which the workflow's own token may not, so it uses the
 `RUNNER_STATUS_TOKEN` secret: a fine-grained token for this repository alone, with only Administration read access,
 that expires the next day. `scripts/runner-token.sh` opens GitHub's page to create it, takes the token pasted back,
-checks that it reaches this repository's runners and no other's, and saves the secret; `scripts/ci-runner` runs it
-first whenever the last token may have expired. When the Mac is not up, or the token has expired, `plan` fails and says
+checks that it reaches this repository's runners and no other's, and saves the secret. A secret can't be read back, so
+it also keeps the token in `~/Library/Caches/totalrecall/runner-status-token`, readable by you alone, with when the secret
+was saved. It checks that one first, and stops there if the secret is still that token, saved by nothing else since,
+and the token still lists the runners and lasts another hour, by the expiry GitHub sends with each answer; otherwise it
+says why and asks for a new one. `scripts/ci-runner` runs it first. When the Mac is not up, or the token has expired, `plan` fails and says
 so: start `scripts/ci-runner`, then re-run the failed jobs.
 
 Known limit: with real audio, totalrecall's system-audio capture also hears the fake mics' playback, so echo

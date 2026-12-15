@@ -4,7 +4,8 @@
 # here, pull requests labeled real-mac, and the candidates of next/release while it is up. Each job gets a runner of its own, registered just for it
 # through your gh login and gone once the job is done. The jobs run as you, with your permissions, and keep the Mac
 # awake: so only yours run, and any job someone else started or re-ran, or a fork's pull request, fails before any of its
-# code does (scripts/ci-runner-job-started). Saves a fresh RUNNER_STATUS_TOKEN first (scripts/runner-token.sh) when the last one may have expired.
+# code does (scripts/ci-runner-job-started). Checks RUNNER_STATUS_TOKEN first, and saves a fresh one unless it still works
+# (scripts/runner-token.sh).
 #
 # Usage: scripts/ci-runner
 
@@ -43,11 +44,7 @@ for tool in pipx ffmpeg; do
     fi
 done
 
-saved=$(gh secret list --repo "$repo" --json name,updatedAt \
-    --jq '.[] | select(.name == "RUNNER_STATUS_TOKEN") | .updatedAt')
-if [ -z "$saved" ] || [ $(($(/bin/date +%s) - $(/bin/date -j -u -f %Y-%m-%dT%H:%M:%SZ "$saved" +%s))) -gt 82800 ]; then
-    "$(dirname "$0")/runner-token.sh"
-fi
+"$(dirname "$0")/runner-token.sh"
 
 version=$(gh api repos/actions/runner/releases/latest --jq '.tag_name | ltrimstr("v")')
 runner="$cache/$version"
