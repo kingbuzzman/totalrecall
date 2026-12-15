@@ -1,3 +1,4 @@
+import AppEngine
 import AppKit
 import AppSupport
 import Foundation
@@ -31,10 +32,12 @@ final class AppModel {
     var voiceSearch: VoiceSearch?
     @ObservationIgnored var voiceSearchTask: Task<Void, Never>?
     let speech = SpeechModels()
-    /// Recordings being saved, after they stopped, and transcripts going on, including the one being recorded, until
-    /// their last words are written. Saving is counted in AppModel+UnsavedRecordings.swift too.
-    var savingCount = 0
+    /// Recordings being saved, and transcripts going on, the one being recorded included, as `showProgress()` sets them.
+    private(set) var savingCount = 0
     private(set) var transcribingCount = 0
+    @ObservationIgnored private var progress = RecordingProgress()
+    /// Unsaved recordings being saved (see AppModel+UnsavedRecordings.swift).
+    @ObservationIgnored var restoringCount = 0 { didSet { showProgress() } }
     /// Partial recordings a crash or a forced quit left unsaved, which the menu offers to save.
     var unsavedRecordings: [(partial: URL, output: URL)] = []
     /// Now, every second, for the warnings and starting meetings. Not observed: anything the menu reads redraws it, and
@@ -62,15 +65,13 @@ final class AppModel {
     var isRecording: Bool { state != .idle }
     var isBusy: Bool { savingCount > 0 || transcribingCount > 0 }
     /// Transcripts of recordings that have stopped, still being finished.
-    var finishingTranscripts: Int { max(0, transcribingCount - (isRecording ? 1 : 0)) }
+    var finishingTranscripts: Int { progress.finishingTranscripts }
 
-    let engine = RecordingEngine()
+    let engine = RecordingEngine(echo: EchoTuning(mode: AppSettings.echoMode), speakers: AppSettings.speakers)
     let notifier = Notifier()
     /// Says what the call is about, and what you could say next, while recording (see AppModel+Assistant.swift).
     let assistant = Assistant()
     let log = Log.recording
-    /// The latest recording's number: events of earlier ones, still finishing, leave the transcript shown alone.
-    private var recordingID = 0
     private var clock: Timer?
     /// The meetings already warned of, and when the calendar was last read.
     private var warnedMeetings: Set<ScheduledMeeting> = []
@@ -82,7 +83,8 @@ final class AppModel {
     @ObservationIgnored var wakefulness = Wakefulness()
     @ObservationIgnored var graphicsCheck = GraphicsCheck(graphicsBit: graphicsCapability)
     var askedMeetings: Set<ScheduledMeeting> = []
-    private var observers: [any NSObjectProtocol] = []
+    /// What `observe` observes, for as long as the model is around.
+    var observers: [any NSObjectProtocol] = []
     /// Played with each warning, as `record-meetings` does: one of macOS's own sounds, softly.
     private let chime: NSSound? = {
         let sound = NSSound(contentsOfFile: "/System/Library/Sounds/Glass.aiff", byReference: true)
@@ -122,22 +124,6 @@ final class AppModel {
             await calendar.requestAccess()
             readCalendar()
         }
-    }
-
-    /// Calls `handle` with the model and the notification whenever `center` posts `name`, on `queue`, for as long as
-    /// the model is around.
-    func observe(
-        _ name: Notification.Name,
-        on center: NotificationCenter = .default,
-        queue: OperationQueue? = .main,
-        _ handle: @escaping @MainActor (AppModel, Notification) -> Void
-    ) {
-        observers.append(
-            center.addObserver(forName: name, object: nil, queue: queue) { [weak self] notification in
-                nonisolated(unsafe) let notification = notification  // delivered on the main thread, used there
-                MainActor.assumeIsolated { if let self { handle(self, notification) } }
-            }
-        )
     }
 
     /// Starts recording a new meeting named `name`, filed under `calendar`, or the default meeting calendar, stopping
@@ -185,16 +171,18 @@ final class AppModel {
 
     func stop() {
         guard isRecording else { return }
-        log.info("recording \(self.recordingID, privacy: .public): stopping, as asked")
+        log.info("recording \(self.progress.latest, privacy: .public): stopping, as asked")
         endEvent()
         engine.stop()
-        state = .idle
+        progress.stop()
+        showProgress()
     }
 
     /// Stops recording and calls `done` once every file is saved and every transcript finished, for quitting.
     func stopAndFinish(_ done: @escaping () -> Void) {
         if isRecording { endEvent() }
-        state = .idle
+        progress.stop()
+        showProgress()
         clock?.invalidate()
         clock = nil
         engine.stop { [weak self] in
@@ -208,7 +196,7 @@ final class AppModel {
             endEvent()
             engine.stop()
         }
-        recordingID += 1
+        let id = progress.startNext()
         self.meeting = meeting
         transcript = []
         liveText = ""
@@ -216,9 +204,9 @@ final class AppModel {
         followLatestRecording(identifyingSpeakers: AppSettings.identifiesSpeakers, invited: meeting.scheduled)
         usesVoiceProcessing = false
         languageSwitch = nil
-        state = .starting
+        showProgress()
         let request = RecordingEngine.Request(
-            id: recordingID,
+            id: id,
             directory: meeting.directory,
             format: AppSettings.format,
             microphone: AppSettings.microphone,
@@ -251,28 +239,24 @@ final class AppModel {
     }
 
     private func handle(_ event: RecordingEngine.Event, of id: Int) {
-        let isLatest = id == recordingID
+        let before = progress.state
+        let isLatest = progress.take(event, of: id, at: Date())
+        showProgress()
         logEvent(event, of: id)
         switch event {
         case .started:
-            guard isLatest, state == .starting else { return }
-            state = .recording(since: Date())
+            guard progress.state != before else { return }
             updateElapsed()
             announceStarted(meeting?.name ?? "")
         case .failedToStart(let reason):
             log.error("could not start recording: \(reason, privacy: .public)")
-            if isLatest { state = .idle }
             announceFailedToRecord(reason)
-        case .nothingRecorded:
+        case .nothingRecorded, .stopped:
             break
-        case .stopped:
-            savingCount += 1
         case .saved(let url):
-            savingCount -= 1
             announceSaved(url)
             becameIdleIfDone()
         case .failedToSave(let reason):
-            savingCount -= 1
             log.error("could not save: \(reason, privacy: .public)")
             notifier.post(title: "Could not save the recording", body: reason)
             becameIdleIfDone()
@@ -283,10 +267,8 @@ final class AppModel {
         case .voiceProcessing(let isOn):
             if isLatest { usesVoiceProcessing = isOn }
         case .transcriptStarted(let url):
-            transcribingCount += 1
             if isLatest, shown.opened == nil { shown.file = url }
         case .transcriptFinished(let error):
-            transcribingCount -= 1
             if isLatest { transcriptEnded() }
             if let error {
                 log.error("transcript stopped: \(error, privacy: .public)")
@@ -297,6 +279,14 @@ final class AppModel {
         case .audioTrashed(let audio, let trashed, let transcript):
             announceTrashed(audio, to: trashed, keeping: transcript)
         }
+    }
+
+    /// Shows where the recordings stand, as `progress` and `restoringCount` say, setting only what changed: any set
+    /// redraws the menu.
+    func showProgress() {
+        set(\.state, to: progress.state)
+        set(\.savingCount, to: progress.saving + restoringCount)
+        set(\.transcribingCount, to: progress.transcribing)
     }
 
     func becameIdleIfDone() {

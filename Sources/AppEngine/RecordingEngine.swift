@@ -1,7 +1,7 @@
-import AppSupport
-import Foundation
+package import AppSupport
+package import Foundation
 import Shared
-import TotalRecall
+package import TotalRecall
 import Transcribe
 import os
 
@@ -12,9 +12,9 @@ import os
 /// Starting and stopping run in turn on a queue of their own, so a stop asked for while a recording is still starting
 /// waits for it, and nothing blocks the user interface. Stopping returns as soon as the captures are stopped; the file
 /// is saved, and the transcript finished, in the background, so the next recording can start at once.
-final class RecordingEngine: Sendable {
+package final class RecordingEngine: Sendable {
     /// What happened to recording `id`, reported from any thread, in order.
-    enum Event: Sendable {
+    package enum Event: Sendable {
         /// The recording started, once the captures delivered audio.
         case started
         /// It could not start; nothing is saved.
@@ -51,21 +51,46 @@ final class RecordingEngine: Sendable {
         case languageSwitchFailed(language: String, reason: String)
     }
 
-    struct Request: Sendable {
-        let id: Int
-        let directory: URL
-        let format: AudioFormatChoice
+    package struct Request: Sendable {
+        package let id: Int
+        package let directory: URL
+        package let format: AudioFormatChoice
         /// Part of a microphone's name to prefer whenever it is connected, or nil for the system input.
-        let microphone: String?
-        let language: String?
-        let identifiesSpeakers: Bool
+        package let microphone: String?
+        package let language: String?
+        package let identifiesSpeakers: Bool
         /// Whether the recording goes to the Trash once saved and transcribed, keeping only the transcript.
-        let trashesAudioOnceTranscribed: Bool
+        package let trashesAudioOnceTranscribed: Bool
+
+        package init(
+            id: Int,
+            directory: URL,
+            format: AudioFormatChoice,
+            microphone: String?,
+            language: String?,
+            identifiesSpeakers: Bool,
+            trashesAudioOnceTranscribed: Bool
+        ) {
+            self.id = id
+            self.directory = directory
+            self.format = format
+            self.microphone = microphone
+            self.language = language
+            self.identifiesSpeakers = identifiesSpeakers
+            self.trashesAudioOnceTranscribed = trashesAudioOnceTranscribed
+        }
     }
 
+    /// Moves a file to the Trash; where it went, if it can tell.
+    package typealias Trash = @Sendable (URL) throws -> URL?
+
     private let queue = DispatchQueue(label: "totalrecall.app.recording")
-    /// How echo is cancelled, as Settings asks, and what the canceller does: the same for every recording and check.
-    let echo = EchoTuning(mode: AppSettings.echoMode)
+    fileprivate let audio: any AudioHardware
+    /// How echo is cancelled, and what the canceller does: the same for every recording and check.
+    package let echo: EchoTuning
+    /// The database of the people remembered, for recordings that identify speakers.
+    fileprivate let speakers: URL
+    fileprivate let trash: Trash
     /// The recording going on; only used on `queue`.
     nonisolated(unsafe) private var current: Recording?
     /// Settings listening to the microphone and the call, with no recording going on; only used on `queue`.
@@ -73,14 +98,35 @@ final class RecordingEngine: Sendable {
     /// The names of the latest recording's people, kept past its stop, while its transcript goes on.
     private let names = OSAllocatedUnfairLock<SpeakerNames?>(initialState: nil)
 
+    /// Records the microphones and system audio of `audio`, cancelling echo as `echo` says; remembers the people of
+    /// recordings that identify speakers in the database at `speakers`; moves recordings to the Trash with `trash`.
+    package init(
+        audio: any AudioHardware = MacAudio(),
+        echo: EchoTuning,
+        speakers: URL,
+        trash: @escaping Trash = RecordingEngine.moveToTrash
+    ) {
+        self.audio = audio
+        self.echo = echo
+        self.speakers = speakers
+        self.trash = trash
+    }
+
+    /// Moves `file` to the user's Trash.
+    package static func moveToTrash(_ file: URL) throws -> URL? {
+        var trashed: NSURL?
+        try FileManager.default.trashItem(at: file, resultingItemURL: &trashed)
+        return trashed.map { $0 as URL }
+    }
+
     /// Starts a recording into a free rec.EXT and transcript.txt in `request.directory`.
-    func start(_ request: Request, events: @escaping @Sendable (Int, Event) -> Void) {
+    package func start(_ request: Request, events: @escaping @Sendable (Int, Event) -> Void) {
         queue.async { [self] in
             endCheck()
             let report: @Sendable (Event) -> Void = { event in events(request.id, event) }
             do {
                 let names = SpeakerNames()
-                current = try Recording(request, names: names, echo: echo, report: report)
+                current = try Recording(request, on: self, names: names, report: report)
                 self.names.withLock { $0 = names }
             } catch {
                 report(.failedToStart(error.localizedDescription))
@@ -89,34 +135,39 @@ final class RecordingEngine: Sendable {
     }
 
     /// Records the microphone of the recording going on through voice processing or not.
-    func useVoiceProcessing(_ isOn: Bool) {
+    package func useVoiceProcessing(_ isOn: Bool) {
         queue.async { [self] in current?.useVoiceProcessing(isOn) }
     }
 
     /// Switches the transcript of the recording going on to `language`, as `transcribeLive` does, the recording going
     /// on all the while.
-    func switchLanguage(to language: String) {
+    package func switchLanguage(to language: String) {
         queue.async { [self] in current?.switchLanguage(to: language) }
     }
 
     /// Names whoever the transcript of the recording going on calls `label`, on your microphone if `isYours`: their
     /// lines go by `name` from then on, and once the call is over, the person they are is named it (`SpeakerNames`).
     /// Its transcript goes on after the recording stops, until the call is concluded, and so can still be named then.
-    func nameSpeaker(_ label: String, isYours: Bool, as name: String) {
+    package func nameSpeaker(_ label: String, isYours: Bool, as name: String) {
         _ = names.withLock { $0 }?.name(label, isYours: isYours, as: name)
     }
 
     /// Listens to the microphone, preferring `microphone`, and the call, cancelling echo as a recording would, with
     /// nothing kept, so Settings can show how it does; unless recording, when the recording shows it. Says on the main
     /// queue why it could not start.
-    func checkEcho(microphone: String?, failed: @escaping @MainActor @Sendable (String) -> Void) {
+    package func checkEcho(microphone: String?, failed: @escaping @MainActor @Sendable (String) -> Void) {
         queue.async { [self] in
             guard current == nil, check == nil else { return }
             do {
-                try Recording.checkPermissions()
+                try Recording.checkPermissions(of: audio)
                 var options = Options()
-                options.microphoneQuery = microphone.flatMap { InputDevice.matching($0).isEmpty ? nil : $0 }
-                let session = try RecordingSession(options: options, destination: .nowhere, echo: echo) { _ in }
+                options.microphoneQuery = microphone.flatMap { audio.inputDevices(matching: $0).isEmpty ? nil : $0 }
+                let session = try RecordingSession(
+                    options: options,
+                    destination: .nowhere,
+                    audio: audio,
+                    echo: echo
+                ) { _ in }
                 try session.start()
                 check = session
             } catch {
@@ -127,7 +178,7 @@ final class RecordingEngine: Sendable {
     }
 
     /// Stops listening for Settings.
-    func stopCheckingEcho() {
+    package func stopCheckingEcho() {
         queue.async { [self] in endCheck() }
     }
 
@@ -139,7 +190,7 @@ final class RecordingEngine: Sendable {
 
     /// Stops the recording going on, if any, and saves it in the background; then calls `done` on the main queue, after
     /// the events of the stop.
-    func stop(then done: (@MainActor @Sendable () -> Void)? = nil) {
+    package func stop(then done: (@MainActor @Sendable () -> Void)? = nil) {
         queue.async { [self] in
             current?.stop()
             current = nil
@@ -163,17 +214,21 @@ private final class Recording: @unchecked Sendable {
     private let switches = LanguageSwitch()
     /// Names its people as it goes on.
     private let names: SpeakerNames
+    /// The database of the people remembered.
+    private let speakers: URL
 
-    /// Starts recording into a free rec.EXT in `request.directory`, and transcribing it into the transcript.txt beside
-    /// it as it records.
+    /// Starts recording into a free rec.EXT in `request.directory` on `engine`'s hardware, and transcribing it into the
+    /// transcript.txt beside it as it records.
     init(
         _ request: RecordingEngine.Request,
+        on engine: RecordingEngine,
         names: SpeakerNames,
-        echo: EchoTuning,
         report: @escaping @Sendable (RecordingEngine.Event) -> Void
     ) throws {
         self.names = names
-        try Self.checkPermissions()
+        speakers = engine.speakers
+        let hardware = engine.audio
+        try Self.checkPermissions(of: hardware)
         try FileManager.default.createDirectory(at: request.directory, withIntermediateDirectories: true)
         let (audio, transcript) = RecordingFolder.freePaths(
             in: request.directory,
@@ -181,10 +236,15 @@ private final class Recording: @unchecked Sendable {
         )
         self.audio = audio
         self.report = report
-        disposal = AudioDisposal(transcript: transcript, isOn: request.trashesAudioOnceTranscribed, report: report)
+        disposal = AudioDisposal(
+            transcript: transcript,
+            isOn: request.trashesAudioOnceTranscribed,
+            trash: engine.trash,
+            report: report
+        )
 
         var options = Options()
-        if let microphone = request.microphone, !InputDevice.matching(microphone).isEmpty {
+        if let microphone = request.microphone, !hardware.inputDevices(matching: microphone).isEmpty {
             options.microphoneQuery = microphone
         } else if let microphone = request.microphone {
             report(.message("\(microphone) is not connected; recording the system input"))
@@ -192,7 +252,12 @@ private final class Recording: @unchecked Sendable {
         // Once the transcriber has stopped reading, a write fails rather than killing the app.
         _ = fcntl(pipe.fileHandleForWriting.fileDescriptor, F_SETNOSIGPIPE, 1)
         let destination = Destination(path: audio.path, streams: true, streamHandle: pipe.fileHandleForWriting)
-        session = try RecordingSession(options: options, destination: destination, echo: echo) { text in
+        session = try RecordingSession(
+            options: options,
+            destination: destination,
+            audio: hardware,
+            echo: engine.echo
+        ) { text in
             for line in text.split(separator: "\n") where !line.isEmpty {
                 report(.message(String(line).replacing(#/^totalrecall: /#, with: "")))
             }
@@ -208,15 +273,15 @@ private final class Recording: @unchecked Sendable {
         transcribe(request)
     }
 
-    /// Asks for the permissions recording needs, the first time, and throws if either is not given.
-    static func checkPermissions() throws {
-        guard requestSystemAudioAccess() else {
+    /// Asks for the permissions recording on `audio` needs, the first time, and throws if either is not given.
+    static func checkPermissions(of audio: any AudioHardware) throws {
+        guard audio.requestSystemAudioAccess() else {
             throw MessageError(
                 "TotalRecall may not record system audio. Allow it in System Settings › Privacy & Security › "
                     + "Screen & System Audio Recording › System Audio Recording Only, then quit and reopen TotalRecall."
             )
         }
-        guard requestMicrophoneAccess() else {
+        guard audio.requestMicrophoneAccess() else {
             throw MessageError(
                 "TotalRecall may not use the microphone. Allow it in System Settings › Privacy & Security › Microphone."
             )
@@ -229,8 +294,8 @@ private final class Recording: @unchecked Sendable {
     /// started, leaves no transcript behind.
     private func transcribe(_ request: RecordingEngine.Request) {
         // Not `self`, which would keep the recording, and its captures, until the transcript is finished.
-        let (input, isDiscarded, disposal, report, busy, switches, names) = (
-            pipe.fileHandleForReading, isDiscarded, disposal, report, busy, switches, names
+        let (input, isDiscarded, disposal, report, busy, switches, names, speakers) = (
+            pipe.fileHandleForReading, isDiscarded, disposal, report, busy, switches, names, speakers
         )
         // Opened now, before saving can delete it: a transcript switched to another language reads it from the start.
         let recording = try? FileHandle(forReadingFrom: OutputFile(path: audio.path).partialURL)
@@ -251,7 +316,7 @@ private final class Recording: @unchecked Sendable {
                     language: request.language,
                     switches: switches,
                     names: names,
-                    identifyingSpeakersIn: request.identifiesSpeakers ? AppSettings.speakers : nil,
+                    identifyingSpeakersIn: request.identifiesSpeakers ? speakers : nil,
                     handlers: LiveTranscriptHandlers(
                         onLine: { report(.line($0, isYours: $1)) },
                         onLiveText: { report(.liveText($0)) },
@@ -310,67 +375,5 @@ private final class Recording: @unchecked Sendable {
                 )
             }
         }
-    }
-}
-
-/// Moves a recording to the Trash once it is no longer needed, when asked to: once it is saved, and its transcript
-/// finished without an error and has words in it. Otherwise, as when the transcript stopped short or nothing in it was
-/// recognized, the recording stays: it is all there is of the meeting.
-private final class AudioDisposal: Sendable {
-    let transcript: URL
-    private let isOn: Bool
-    private let report: @Sendable (RecordingEngine.Event) -> Void
-    /// The recording once saved, and whether the transcript finished without an error.
-    private let state = OSAllocatedUnfairLock<(audio: URL?, isTranscribed: Bool)>(initialState: (nil, false))
-
-    init(transcript: URL, isOn: Bool, report: @escaping @Sendable (RecordingEngine.Event) -> Void) {
-        self.transcript = transcript
-        self.isOn = isOn
-        self.report = report
-    }
-
-    func saved(_ audio: URL) {
-        state.withLock { $0.audio = audio }
-        disposeIfDone()
-    }
-
-    /// The transcript finished without an error; one that stopped short never calls this, and its recording stays.
-    func transcribed() {
-        state.withLock { $0.isTranscribed = true }
-        disposeIfDone()
-    }
-
-    private func disposeIfDone() {
-        // Taken, so that it is only ever moved once.
-        let audio = state.withLock { state -> URL? in
-            guard isOn, state.isTranscribed, let audio = state.audio else { return nil }
-            state.audio = nil
-            return audio
-        }
-        guard let audio, RecordingFolder.hasWords(transcript: transcript) else { return }
-        do {
-            var trashed: NSURL?
-            try FileManager.default.trashItem(at: audio, resultingItemURL: &trashed)
-            report(.audioTrashed(audio: audio, trashed: trashed.map { $0 as URL }, transcript: transcript))
-        } catch {
-            Log.recording.error(
-                "could not move \(audio.path, privacy: .public) to the Trash: \(error.localizedDescription, privacy: .public)"
-            )
-            report(.message("Could not move \(audio.lastPathComponent) to the Trash: \(error.localizedDescription)"))
-        }
-    }
-}
-
-/// Keeps macOS from napping the app while a recording goes on and its file is saved and its transcript finished, which
-/// with no window open it would: a menu bar app then looks idle, and its timers, the transcript's among them, would be
-/// held back until a window opened. Also keeps the Mac from sleeping, idle, through a meeting. Ends once nothing holds it.
-private final class Busy: @unchecked Sendable {
-    private let activity = ProcessInfo.processInfo.beginActivity(
-        options: .userInitiated,
-        reason: "Recording and transcribing a meeting"
-    )
-
-    deinit {
-        ProcessInfo.processInfo.endActivity(activity)
     }
 }

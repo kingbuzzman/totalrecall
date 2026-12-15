@@ -85,7 +85,8 @@ each with a small command-line target on top, so the menu bar app runs both in i
 | `TotalRecallCommand/` | `totalrecall`'s entry point: the command-line tool (`runCommandLine` in `TotalRecall/App/`) on the Mac's audio |
 | `Transcribe/` | The transcriber library: `CommandLine/` (arguments and the tool), `Transcription/` (what the tool and the app share: audio sources, one recognizer per speaker, the echo filter, the transcript printer), and `Speakers/` (telling people apart by voice, and the database of those remembered) |
 | `TranscribeCommand/` | `transcribe`'s entry point |
-| `TotalRecallApp/` | The menu bar app: `Model/` (`AppModel`, notifications, today's meetings from Calendar.app through EventKit, and `RecordingEngine`, which records and transcribes as `record-meetings` pipes the tools, but streaming through a pipe in the same process), `Menu/`, `Transcript/`, `Settings/` and `Windows/` |
+| `TotalRecallApp/` | The menu bar app: `Model/` (`AppModel`, notifications, today's meetings from Calendar.app through EventKit), `Menu/`, `Transcript/`, `Settings/` and `Windows/` |
+| `AppEngine/` | What the app records and transcribes with, on the audio hardware it is given, so it can be tested whole: `RecordingEngine`, which records and transcribes as `record-meetings` pipes the tools, but streaming through a pipe in the same process, and `RecordingProgress`, where the recordings stand from its events |
 | `AppSupport/` | What the app decides without a user interface, so it can be tested, as `record-meetings` decides it: which events are meetings, which to record next, whether to ask first, and when to warn of them (`MeetingSchedule`, `Wakefulness`), the folders recordings go in, the formats it offers, changing who said a transcript's lines (`VoiceSearch`, `TranscriptFile`), and the assistant's turns: how often each agent is asked, what it remembers, and what it writes (`AgentPacing`, `AgentMemory`, `AgentOutput`) |
 | `Shared/` | The WAV stream format between `totalrecall` and `transcribe -`, the input both tools feed their audio converters through, the error type, stop signals, and the version |
 | `CSpeexDSP/` | The module map through which `totalrecall` uses speexdsp |
@@ -132,37 +133,42 @@ The tests use [Swift Testing](https://developer.apple.com/documentation/testing)
 | Target | Tests |
 | --- | --- |
 | `TotalRecallTests` | totalrecall's logic: options, the timeline and recorder (alignment, splicing, padding, mixing, the end at the stop), echo cancellation, output files and formats, resampling, sample-rate watching, make-before-break mic switching and capture restarts (with fake sessions), the status line, stop signals, input-device lookup |
-| `TranscribeTests` | transcribe's logic: arguments, speaker detection, mixing, the transcript and its live line, language picking, audio sources |
+| `TranscribeTests` | transcribe's logic: arguments, speaker detection, mixing, the transcript and its live line, language picking, audio sources, the people remembered and how alike they sound (`SpeakerOverview`, which `transcribe speakers` and the People window share) |
+| `AppEngineTests` | The app's recordings whole, on made-up hardware (`Tests/VirtualAudio`) with speech from the system voice: recording a meeting into its folder, transcribing it as it goes, saving it, the Trash, a missing microphone, no permission; and `RecordingProgress` |
 | `SharedTests` | The WAV stream writer and reader, including malformed streams |
 | `AudioLabTests` | The click-track analysis the end-to-end tests rely on, and the player tool's failures |
-| `IntegrationTests` | The binaries end to end: totalrecall's command line, transcribe on speech from `say`, and totalrecall recording on made-up or fake audio devices |
+| `IntegrationTests` | The binaries end to end: totalrecall's command line, transcribe on speech from `say`, and totalrecall recording as a process: what only the tool shows on either kind of audio, and with real audio, what only Core Audio's devices show |
 
 The recording tests play click tracks into fake microphones and speakers, and check what totalrecall records of them.
 Every click track is locked to the host clock, so the analysis can find every click in a recording and report lost
 audio, silence, which mic was recorded when, and drift between the channels, in milliseconds. Fake mics can appear,
 disappear, become the system input, change sample rate, or stay silent for a while before delivering audio, which is
-how AirPods look to totalrecall. The tests cover recording, switching to a new or slow-starting input, sample-rate
-changes, a preferred `--mic` disappearing and returning, rapid switching, echo cancellation, every stop signal, hard
-kills, every output format, mixed channels, system audio only, and streaming to stdout. Recordings and logs are kept in
-`build/test-results`.
+how AirPods look to totalrecall. The tests cover recording, every stop signal, hard kills, encoding by macOS and by
+ffmpeg, and streaming to stdout; and, with real audio, switching to a new or slow-starting input, sample-rate changes,
+a preferred `--mic` disappearing and returning, rapid switching, echo cancellation, and staying in sync for two
+minutes. What the recorder does with the audio, such as mixing, every format's container, and the microphone
+switching itself, is tested in `TotalRecallTests`. Recordings and logs are kept in `build/test-results`.
 
 ### Virtual and real audio
 
 The recording tests run one of two ways, as `AUDIO_TESTS` says:
 
 - **Virtual**, the default: `Tests/TotalRecallHarness`, a test executable, runs totalrecall's command-line tool on
-  `VirtualAudio`, an `AudioHardware` of its own whose microphones and system audio are made up from a file the test
-  writes and changes as it goes (`VirtualAudioWorld`). Everything above the hardware is the tool's own: the options,
-  the microphone switching, the recorder, echo cancellation, encoding, stop signals and saving. It uses nothing of the
-  Mac's audio, so it needs no devices installed and no permission granted, leaves the Mac's sound settings alone, and
-  any number of runs record at once.
+  `VirtualAudio` (`Tests/VirtualAudio`), an `AudioHardware` whose microphones and system audio are made up from a file
+  the test writes and changes as it goes (`VirtualAudioWorld`); `AppEngineTests` record on it too. Everything above
+  the hardware is the tool's own: the options, the recorder, echo cancellation, encoding, stop signals and saving. It
+  uses nothing of the Mac's audio, so it needs no devices installed and no permission granted, leaves the Mac's sound
+  settings alone, and any number of runs record at once. The tests of what only Core Audio's devices show, such as
+  following the system input, are skipped: on made-up devices they would show only what `TotalRecallTests` does, with
+  fake captures, in a moment.
 - **Real**, `AUDIO_TESTS=real`: the released `totalrecall` on the Mac's own audio, through Core Audio. `Tests/AudioLab`
   makes each fake microphone a temporary aggregate device wrapping a BlackHole loopback device that a click track plays
   into, and plays the speakers' clicks on another; each test switches the system input and output to them, and
   restores them afterwards. Every click track plays from a process of its own (`Tests/AudioLabPlayer`): totalrecall's
   system-audio tap, which records what every process plays, lost the speakers' clicks when they all played from the
-  test process. One run at a time. This is what CI runs, and what to run when a change touches the captures, the tap
-  or following the system input. It needs three BlackHole devices, and fails without them:
+  test process. One run at a time, with every recording test, the device tests included. This is what CI runs, and
+  what to run when a change touches the captures, the tap or following the system input. It needs three BlackHole
+  devices, and fails without them:
 
   ```sh
   brew install --cask blackhole-2ch blackhole-16ch blackhole-64ch
@@ -174,8 +180,9 @@ lock on it is skipped, as the copies only read it), each copy with its recording
 --width`). Without it, two `make test` at once take turns, as SwiftPM lets one at a time use the build.
 
 `make coverage` builds the tools and the tests once with coverage instrumentation, runs the tests with the end-to-end
-ones on those builds, the recording tests on real audio, as CI runs them, unless `AUDIO_TESTS` says otherwise, prints line coverage per file, writes an HTML report to `build/coverage/html`, and fails if
-coverage drops below `COVERAGE_MIN` percent (75, set in the `Makefile`).
+ones on those builds, the recording tests on real audio, as CI runs them, unless `AUDIO_TESTS` says otherwise, prints
+line coverage per file, writes an HTML report to `build/coverage/html`, and fails if coverage drops below
+`COVERAGE_MIN` percent (75, set in the `Makefile`).
 
 CI (`.github/workflows/integration.yml`) runs `make test` and `make coverage` on GitHub's macOS runners, shows the
 coverage in the job summary, and uploads the HTML report and the recordings. There,

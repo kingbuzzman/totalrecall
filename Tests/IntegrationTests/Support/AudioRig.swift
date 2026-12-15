@@ -26,6 +26,14 @@ enum AudioTestMode: String {
     }
 }
 
+extension Trait where Self == ConditionTrait {
+    /// For what only the Mac's own audio shows, through Core Audio's devices: run with `AUDIO_TESTS=real`, as CI does.
+    /// On made-up hardware it would show only what TotalRecallTests already does, with fake captures, in a moment.
+    static var realAudioOnly: Self {
+        .enabled("tests Core Audio's devices: runs with AUDIO_TESTS=real") { (try? AudioTestMode.current()) == .real }
+    }
+}
+
 /// A microphone of the test's.
 struct RigMicrophone: Sendable {
     let name: String

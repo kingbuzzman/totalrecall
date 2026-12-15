@@ -1,14 +1,14 @@
-import AudioLab
+package import AudioLab
 import CoreAudio
-import Foundation
-import TotalRecall
+package import Foundation
+package import TotalRecall
 
 /// `AudioHardware` made of the `VirtualAudioWorld` a test writes to a file, followed as the test changes it. Each
-/// microphone, and the system audio, delivers its click tracks in real time, 10 ms at a time, each buffer stamped with
-/// the host time it is heard at, as Core Audio's captures do; a microphone that is unplugged, or changes sample rate,
-/// tells its sessions its device changed, and one plugged in again is a new device. Asks no permission, as it records
-/// nothing of the Mac's.
-final class VirtualAudio: AudioHardware, @unchecked Sendable {
+/// microphone, and the system audio, delivers its click tracks and sounds in real time, 10 ms at a time, each buffer
+/// stamped with the host time it is heard at, as Core Audio's captures do; a microphone that is unplugged, or changes
+/// sample rate, tells its sessions its device changed, and one plugged in again is a new device. Records nothing of the
+/// Mac's, so it needs no permission, whatever the world says the user allows.
+package final class VirtualAudio: AudioHardware, @unchecked Sendable {
     /// How often it reads the file again.
     private static let checkInterval = DispatchTimeInterval.milliseconds(10)
 
@@ -20,34 +20,45 @@ final class VirtualAudio: AudioHardware, @unchecked Sendable {
     private var nextDeviceID = AudioDeviceID(1_000)
     private var sessions: [Weak<VirtualMicrophoneSession>] = []
     private var watchers: [UUID: (queue: DispatchQueue, handler: () -> Void)] = [:]
+    /// The samples of the sounds heard so far, by file.
+    private var sounds: [String: [Float]] = [:]
     private let checkTimer = DispatchSource.makeTimerSource(queue: DispatchQueue(label: "VirtualAudio.world"))
 
-    init(following file: URL) throws {
+    package init(following file: URL) throws {
         self.file = file
         world = try VirtualAudioWorld.read(from: file)
+        try loadSounds()
         for microphone in world.microphones { assignID(to: microphone.name) }
         checkTimer.schedule(deadline: .now() + Self.checkInterval, repeating: Self.checkInterval)
         checkTimer.setEventHandler { [weak self] in self?.readWorld() }
         checkTimer.resume()
     }
 
-    func inputDevices() -> [InputDevice] {
+    deinit {
+        checkTimer.cancel()
+    }
+
+    package func inputDevices() -> [InputDevice] {
         lock.withLock { world.microphones.compactMap { device(named: $0.name) } }
     }
 
-    func systemInput() -> InputDevice? {
+    package func systemInput() -> InputDevice? {
         lock.withLock { world.systemInput.flatMap(device(named:)) }
     }
 
-    func requestSystemAudioAccess() -> Bool { true }
+    package func requestSystemAudioAccess() -> Bool {
+        lock.withLock { world.allowsRecording }
+    }
 
-    func requestMicrophoneAccess() -> Bool { true }
+    package func requestMicrophoneAccess() -> Bool {
+        lock.withLock { world.allowsRecording }
+    }
 
-    func systemAudioCapture(onSamples: @escaping SystemAudioHandler) -> any RestartableCapture {
+    package func systemAudioCapture(onSamples: @escaping SystemAudioHandler) -> any RestartableCapture {
         VirtualSystemCapture(audio: self, onSamples: onSamples)
     }
 
-    func microphoneSession(
+    package func microphoneSession(
         of device: InputDevice,
         id: Int,
         voiceProcessing: Bool,
@@ -69,13 +80,13 @@ final class VirtualAudio: AudioHardware, @unchecked Sendable {
         return session
     }
 
-    func canUseVoiceProcessing(_ device: InputDevice) -> Bool { false }
+    package func canUseVoiceProcessing(_ device: InputDevice) -> Bool { false }
 
-    func isOutputPlaying() -> Bool {
-        lock.withLock { !world.systemAudio.isEmpty }
+    package func isOutputPlaying() -> Bool {
+        lock.withLock { !world.systemAudio.isEmpty || !world.systemSounds.isEmpty }
     }
 
-    func onDeviceChange(queue: DispatchQueue, _ handler: @escaping () -> Void) -> () -> Void {
+    package func onDeviceChange(queue: DispatchQueue, _ handler: @escaping () -> Void) -> () -> Void {
         let key = UUID()
         lock.withLock { watchers[key] = (queue, handler) }
         return { [weak self] in
@@ -86,7 +97,10 @@ final class VirtualAudio: AudioHardware, @unchecked Sendable {
 
     /// What the system audio plays now.
     fileprivate func systemAudio() -> ClickStream.Source? {
-        lock.withLock { world.systemAudio.isEmpty ? nil : (world.systemAudio, 0) }
+        lock.withLock {
+            guard !world.systemAudio.isEmpty || !world.systemSounds.isEmpty else { return nil }
+            return ClickStream.Source(tracks: world.systemAudio, sounds: loaded(world.systemSounds), silentUntil: 0)
+        }
     }
 
     /// What `device` hears now; nil once it is unplugged.
@@ -95,7 +109,24 @@ final class VirtualAudio: AudioHardware, @unchecked Sendable {
             guard deviceIDs[device.name] == device.id,
                 let microphone = world.microphones.first(where: { $0.name == device.name })
             else { return nil }
-            return (microphone.tracks, microphone.silentUntil)
+            return ClickStream.Source(
+                tracks: microphone.tracks,
+                sounds: loaded(microphone.sounds),
+                silentUntil: microphone.silentUntil
+            )
+        }
+    }
+
+    /// Called under the lock.
+    private func loaded(_ sounds: [VirtualAudioWorld.Sound]) -> [(samples: [Float], startsAt: Double)] {
+        sounds.compactMap { sound in self.sounds[sound.file].map { ($0, sound.startsAt) } }
+    }
+
+    /// Reads the files of the sounds not read yet. Called under the lock, or before there is any other thread.
+    private func loadSounds() throws {
+        let files = (world.systemSounds + world.microphones.flatMap(\.sounds)).map(\.file)
+        for file in files where sounds[file] == nil {
+            sounds[file] = try VirtualAudioWorld.Sound.samples(in: file)
         }
     }
 
@@ -103,11 +134,9 @@ final class VirtualAudio: AudioHardware, @unchecked Sendable {
         deviceIDs[name].map { InputDevice(id: $0, name: name) }
     }
 
-    @discardableResult
-    private func assignID(to name: String) -> AudioDeviceID {
+    private func assignID(to name: String) {
         nextDeviceID += 1
         deviceIDs[name] = nextDeviceID
-        return nextDeviceID
     }
 
     /// Takes in the file as the test last wrote it: tells the sessions of a microphone unplugged or changed, and the
@@ -118,6 +147,7 @@ final class VirtualAudio: AudioHardware, @unchecked Sendable {
             guard new != world else { return ([AudioDeviceID](), [(queue: DispatchQueue, handler: () -> Void)]()) }
             let old = world
             world = new
+            try? loadSounds()
             var changed: [AudioDeviceID] = []
             for microphone in old.microphones {
                 guard let id = deviceIDs[microphone.name] else { continue }
@@ -132,8 +162,8 @@ final class VirtualAudio: AudioHardware, @unchecked Sendable {
                 old.microphones.map(\.name) != new.microphones.map(\.name) || old.systemInput != new.systemInput
             return (changed, devicesChanged ? Array(watchers.values) : [])
         }
-        for session in lock.withLock({ sessions.compactMap(\.value) }) where changedDevices.contains(session.device.id)
-        {
+        let sessions = lock.withLock { self.sessions.compactMap(\.value) }
+        for session in sessions where changedDevices.contains(session.device.id) {
             session.deviceChanged()
         }
         for watcher in watchersToTell { watcher.queue.async(execute: watcher.handler) }
@@ -189,12 +219,36 @@ private final class VirtualSystemCapture: RestartableCapture {
     }
 }
 
-/// Click tracks delivered as a capture delivers them: a buffer at the recording rate every 10 ms of host time, stamped
-/// with the host time of its first frame, rendered for that time whenever the timer runs, so that a late run costs
-/// latency but never a gap. Nothing is delivered while `source` gives nothing, as from an unplugged device.
+/// What a capture delivers: a buffer at the recording rate every 10 ms of host time, stamped with the host time of its
+/// first frame, rendered for that time whenever the timer runs, so that a late run costs latency but never a gap.
+/// Nothing is delivered while `source` gives nothing, as from an unplugged device.
 private final class ClickStream: @unchecked Sendable {
-    /// The tracks it hears, and the host time it is silent until.
-    typealias Source = (tracks: [ClickTrack], silentUntil: Double)
+    struct Source {
+        let tracks: [ClickTrack]
+        let sounds: [(samples: [Float], startsAt: Double)]
+        /// The host time it is silent until.
+        let silentUntil: Double
+
+        /// `count` frames from `start`, a host time in seconds.
+        func render(from start: Double, count: Int) -> [Float] {
+            var samples = ClickTrack.mix(
+                tracks,
+                from: start,
+                count: count,
+                sampleRate: sampleRate,
+                silentUntil: silentUntil
+            )
+            for sound in sounds {
+                let offset = Int(((start - sound.startsAt) * sampleRate).rounded())
+                for frame in 0..<count where frame + offset >= 0 && frame + offset < sound.samples.count {
+                    if start + Double(frame) / sampleRate >= silentUntil {
+                        samples[frame] += sound.samples[frame + offset]
+                    }
+                }
+            }
+            return samples
+        }
+    }
 
     private static let queue = DispatchQueue(label: "VirtualAudio.streams", qos: .userInteractive)
     private static let framesPerBuffer = 480
@@ -212,14 +266,7 @@ private final class ClickStream: @unchecked Sendable {
                 let bufferStart = start + Double(buffers) * bufferSeconds
                 buffers += 1
                 guard let source = source() else { continue }
-                let samples = ClickTrack.mix(
-                    source.tracks,
-                    from: bufferStart,
-                    count: Self.framesPerBuffer,
-                    sampleRate: sampleRate,
-                    silentUntil: source.silentUntil
-                )
-                deliver(samples, hostTime(seconds: bufferStart))
+                deliver(source.render(from: bufferStart, count: Self.framesPerBuffer), hostTime(seconds: bufferStart))
             }
         }
         timer.resume()

@@ -13,14 +13,16 @@ import os
 final class People {
     /// Someone, with what the tab shows of them.
     struct Entry: ListedPerson {
-        let person: SpeakerDatabase.Person
-        let voices: [SpeakerDatabase.Voice]
-        let clips: Int
+        let overview: SpeakerOverview.Person
+
+        var person: SpeakerDatabase.Person { overview.person }
+        var clips: Int { overview.clips }
+        var id: Int { person.id }
+        var heardSeconds: Double { overview.heardSeconds }
+
         /// Their clips that sound unlike the rest of theirs, as someone else's merged in by mistake would, and how
         /// alike each sounds to the rest, in percent.
-        let oddClips: [Int: Int]
-
-        var id: Int { person.id }
+        var oddClips: [Int: Int] { overview.oddClips.mapValues { Int(($0 * 100).rounded()) } }
 
         /// Their name, or "You", or the number transcripts call them by.
         var name: String { person.name ?? (person.isYou ? "You" : "Them \(person.id)") }
@@ -28,11 +30,6 @@ final class People {
         var isNamed: Bool { person.name != nil || person.isYou }
 
         var hasOddClips: Bool { !oddClips.isEmpty }
-
-        /// How long they have been heard, all their voices together.
-        var heardSeconds: Double {
-            Double(voices.reduce(0) { $0 + $1.prints }) * SpeakerDatabase.secondsPerPrint
-        }
     }
 
     private(set) var entries: [Entry] = []
@@ -46,31 +43,17 @@ final class People {
     var playing: Int? { player.person }
     var playingClip: Int? { player.clip }
 
-    /// Each clip's print, and how each person's clips sound together, from the last time everyone was read.
-    @ObservationIgnored private var clipPrints: [Int: [Float]] = [:]
-    @ObservationIgnored private var clipCenters: [Int: [Float]] = [:]
+    /// Everyone as last read, for how alike they sound.
+    @ObservationIgnored private var overview: SpeakerOverview?
     @ObservationIgnored private var database: SpeakerDatabase?
     @ObservationIgnored private let log = Log.speakers
     private let player = ClipPlayer()
 
     func reload() {
         change(reloading: false) {
-            let people = try $0.people()
-            let voices = Dictionary(grouping: try $0.voices(), by: \.person)
-            let clips = try $0.clipCounts()
-            let clipPrints = try $0.clipPrints()
-            let odd = SpeakerDatabase.oddClips(clipPrints).mapValues { Int(($0 * 100).rounded()) }
-            let personOf = Dictionary(uniqueKeysWithValues: clipPrints.map { ($0.id, $0.person) })
-            self.clipPrints = Dictionary(uniqueKeysWithValues: clipPrints.map { ($0.id, $0.print) })
-            clipCenters = SpeakerDatabase.clipCenters(clipPrints)
-            entries = people.map { person in
-                Entry(
-                    person: person,
-                    voices: voices[person.id] ?? [],
-                    clips: clips[person.id] ?? 0,
-                    oddClips: odd.filter { clip, _ in personOf[clip] == person.id }
-                )
-            }
+            let overview = try SpeakerOverview(reading: $0)
+            self.overview = overview
+            entries = overview.people.map(Entry.init)
         }
     }
 
@@ -82,21 +65,18 @@ final class People {
     /// How alike `person` and `other` sound: the distance between their most alike voices; nil when either has none.
     /// From the voices already read, as the tab asks it of every pair.
     func distance(_ person: Int, _ other: Int) -> Float? {
-        guard let theirs = entries.first(where: { $0.id == person })?.voices,
-            let others = entries.first(where: { $0.id == other })?.voices
-        else { return nil }
-        return theirs.flatMap { voice in others.map { voiceDistance(voice.print, $0.print) } }.min()
+        overview?.distance(person, other)
     }
 
     /// How alike `person` and `other` sound, in percent: 100 for the same voice, 0 for none in common; the same person
     /// is mostly 70 to 80, different people 25 or less. Nil when either has no voice.
     func similarity(_ person: Int, _ other: Int) -> Int? {
-        distance(person, other).map(Self.percent)
+        distance(person, other).map(SpeakerOverview.percent)
     }
 
     /// Whether `person` and `other` sound alike enough to be taken for one person without asking.
     func soundAlike(_ person: Int, _ other: Int) -> Bool {
-        (distance(person, other) ?? .infinity) < SpeakerDatabase.soundAlike
+        overview?.soundAlike(person, other) ?? false
     }
 
     func merge(_ person: Int, into target: Int) {
@@ -106,19 +86,12 @@ final class People {
     /// How alike a clip sounds to `person`, as a distance: to their clips together, or, with none, their voices; nil
     /// when the clip has no print, or they have nothing to compare it with.
     func distance(ofClip clip: Int, to person: Int) -> Float? {
-        guard let print = clipPrints[clip] else { return nil }
-        if let center = clipCenters[person] { return voiceDistance(print, center) }
-        return entries.first { $0.id == person }?.voices.map { voiceDistance(print, $0.print) }.min()
+        overview?.distance(ofClip: clip, to: person)
     }
 
     /// How alike a clip sounds to `person`, in percent, as `similarity` tells of two people.
     func similarity(ofClip clip: Int, to person: Int) -> Int? {
-        distance(ofClip: clip, to: person).map(Self.percent)
-    }
-
-    /// A distance between voices as how alike they are, in percent.
-    private nonisolated static func percent(_ distance: Float) -> Int {
-        Int((max(0, min(1, 1 - distance)) * 100).rounded())
+        distance(ofClip: clip, to: person).map(SpeakerOverview.percent)
     }
 
     /// Gives one of someone's clips to who it is, `person`, or, with nil, to someone new: a clip of someone else,

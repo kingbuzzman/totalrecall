@@ -74,30 +74,21 @@ private func listLanguages() async {
 /// `transcribe speakers`: the people remembered, how long each was heard, the voices of those heard more than one way,
 /// and those who sound alike.
 private func listSpeakers() {
-    let (people, voices, clips, clipPrints) = changingSpeakers {
-        (try $0.people(), try $0.voices(), try $0.clipCounts(), try $0.clipPrints())
-    }
-    if people.isEmpty { print("nobody yet: transcribe --identify-speakers remembers the people it hears") }
-    let voicesOf = Dictionary(grouping: voices, by: \.person)
-    let odd = SpeakerDatabase.oddClips(clipPrints)
-    let oddOf = Dictionary(grouping: clipPrints.filter { odd[$0.id] != nil }, by: \.person)
-    func distance(_ one: Int, _ other: Int) -> Float {
-        SpeakerDatabase.distance(between: voicesOf[one] ?? [], and: voicesOf[other] ?? []) ?? .infinity
-    }
-    for person in people {
-        let theirs = voicesOf[person.id] ?? []
-        let seconds = Double(theirs.reduce(0) { $0 + $1.prints }) * SpeakerIdentifier.secondsPerPrint
+    let overview = changingSpeakers { try SpeakerOverview(reading: $0) }
+    if overview.people.isEmpty { print("nobody yet: transcribe --identify-speakers remembers the people it hears") }
+    for entry in overview.people {
+        let person = entry.person
+        let seconds = entry.heardSeconds
         let heard = seconds < 60 ? "\(Int(seconds)) s" : "\(Int((seconds / 60).rounded())) min"
         let since = person.createdAt.formatted(date: .abbreviated, time: .omitted)
         let number = String(person.id).padding(toLength: 4, withPad: " ", startingAt: 0)
         let name = (person.name ?? (person.isYou ? Speaker.you.rawValue : "-")) + (person.isYou ? " (you)" : "")
-        let count = clips[person.id, default: 0]
-        let clipCount = count == 0 ? "" : ", " + counted(count, "clip")
+        let clipCount = entry.clips == 0 ? "" : ", " + counted(entry.clips, "clip")
         // Clips that sound unlike the rest of theirs: most likely someone else's, merged in by mistake.
-        let oddClips = (oddOf[person.id] ?? []).map { String($0.id) }
+        let oddClips = entry.oddClips.keys.sorted().map(String.init)
         let unlike = oddClips.isEmpty ? "" : "  unlike the rest: clips " + oddClips.joined(separator: ", ")
         // Maybe one person, heard as two: not alike enough to be merged without being told to.
-        let alike = people.filter { $0.id != person.id && distance($0.id, person.id) < SpeakerIdentifier.soundAlike }
+        let alike = overview.people(soundingLike: person.id)
         let soundsLike = alike.isEmpty ? "" : "  sounds like " + alike.map { String($0.id) }.joined(separator: ", ")
         print("\(number) \(name)  (\(heard)\(clipCount) since \(since))\(unlike)\(soundsLike)")
     }

@@ -27,7 +27,7 @@ extension AppModel {
     func saveUnsavedRecordings() {
         let unsaved = unsavedRecordings
         unsavedRecordings = []
-        savingCount += unsaved.count
+        restoringCount += unsaved.count
         let (notifier, log) = (notifier, log)
         for (partial, output) in unsaved {
             DispatchQueue.global(qos: .utility).async { [weak self] in
@@ -50,7 +50,7 @@ extension AppModel {
                 }
                 DispatchQueue.main.async {
                     MainActor.assumeIsolated {
-                        self?.savingCount -= 1
+                        self?.restoringCount -= 1
                         self?.becameIdleIfDone()
                     }
                 }

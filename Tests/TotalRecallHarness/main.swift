@@ -1,5 +1,6 @@
 import Foundation
 import TotalRecall
+import VirtualAudio
 
 // totalrecall on audio hardware the recording tests make up (see VirtualAudio): the same command line, recorder and
 // saving as the tool's, but nothing of the Mac's audio, so that any number of tests record at once, anywhere.

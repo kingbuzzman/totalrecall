@@ -23,18 +23,23 @@ let package = Package(
         // What the app decides without a user interface (where recordings go, the formats it offers), kept apart so it
         // can be tested.
         .target(name: "AppSupport"),
+        // What the app records and transcribes with, on whatever audio hardware it is given, kept apart from the user
+        // interface so that the app's recordings can be tested whole.
+        .target(name: "AppEngine", dependencies: ["TotalRecall", "Transcribe", "Shared", "AppSupport"]),
         .executableTarget(
             name: "TotalRecallApp",
-            dependencies: ["TotalRecall", "Transcribe", "Shared", "AppSupport"],
+            dependencies: ["TotalRecall", "Transcribe", "Shared", "AppSupport", "AppEngine"],
             exclude: ["Info.plist"]
         ),
         .target(name: "AudioLab", path: "Tests/AudioLab"),
         // Plays the integration tests' fake speakers and microphones, each in a process of its own.
         .executableTarget(name: "AudioLabPlayer", dependencies: ["AudioLab"], path: "Tests/AudioLabPlayer"),
-        // totalrecall on audio hardware the integration tests make up, so that any number of them record at once.
+        // Audio hardware the tests make up, which the recorder records as it would the Mac's.
+        .target(name: "VirtualAudio", dependencies: ["TotalRecall", "AudioLab"], path: "Tests/VirtualAudio"),
+        // totalrecall on that hardware, so that any number of the integration tests record at once.
         .executableTarget(
             name: "TotalRecallHarness",
-            dependencies: ["TotalRecall", "AudioLab"],
+            dependencies: ["TotalRecall", "VirtualAudio"],
             path: "Tests/TotalRecallHarness"
         ),
         .testTarget(name: "SharedTests", dependencies: ["Shared", "AudioLab"]),
@@ -42,6 +47,10 @@ let package = Package(
         .testTarget(name: "TranscribeTests", dependencies: ["Transcribe", "AudioLab", "Shared"]),
         .testTarget(name: "AudioLabTests", dependencies: ["AudioLab"]),
         .testTarget(name: "AppSupportTests", dependencies: ["AppSupport"]),
+        .testTarget(
+            name: "AppEngineTests",
+            dependencies: ["AppEngine", "AppSupport", "TotalRecall", "Transcribe", "VirtualAudio", "AudioLab"]
+        ),
         .testTarget(
             name: "IntegrationTests",
             dependencies: ["AudioLab", "AudioLabPlayer", "TotalRecallHarness", "Shared"]
