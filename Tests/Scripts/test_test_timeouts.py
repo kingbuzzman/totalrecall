@@ -1,3 +1,5 @@
+import importlib.machinery
+import importlib.util
 import json
 import os
 import subprocess
@@ -5,6 +7,7 @@ import sys
 import tempfile
 import time
 import unittest
+import unittest.mock
 from pathlib import Path
 
 SCRIPT = Path(__file__).resolve().parents[2] / "scripts" / "test-timeouts"
@@ -13,23 +16,32 @@ WIDTH = os.cpu_count() or 1
 
 # A stand-in for `swift test`: plays the steps of the scenario file it is given into the event stream, then exits with
 # its status. It writes its process ID next to the scenario, to tell it was stopped. A "relayed" scenario is played as
-# swift test runs a test bundle: by a test process of its own, into a file of its own, copied into the stream asked for
-# only once that process has ended.
+# swift test runs its test bundles: each stream opened, up to its close, by a test process of its own, one after the
+# other, into a file of its own, copied into the stream asked for only once that process has ended.
 STAND_IN = """
 import json, os, subprocess, sys, time
 scenario_path = sys.argv[1]
 scenario = json.load(open(scenario_path))
 path = sys.argv[sys.argv.index("--event-stream-output-path") + 1]
-if scenario.get("relayed") and "TEST_PROCESS" not in os.environ:
-    own = os.path.join(os.path.dirname(scenario_path), "event-stream-0-Probe.jsonl")
-    subprocess.run(
-        [sys.executable, sys.argv[0], scenario_path, "--event-stream-output-path", own],
-        env={**os.environ, "TEST_PROCESS": "1"},
-    )
+if scenario.get("relayed") and "PID_FILE" not in os.environ:
+    bundles = [[]]
+    for step in scenario["steps"]:
+        bundles[-1].append(step)
+        if step == "close":
+            bundles.append([])
     with open(path, "w") as stream:
-        stream.write(open(own).read())
+        for index, steps in enumerate(bundle for bundle in bundles if bundle):
+            own = os.path.join(os.path.dirname(scenario_path), f"event-stream-{index}-Probe.jsonl")
+            bundle_path = f"{scenario_path}.{index}"
+            json.dump({"steps": steps}, open(bundle_path, "w"))
+            subprocess.run(
+                [sys.executable, sys.argv[0], bundle_path, "--event-stream-output-path", own],
+                env={**os.environ, "PID_FILE": scenario_path + ".pid"},
+            )
+            stream.write(open(own).read())
+            stream.flush()
     sys.exit(scenario.get("exit", 0))
-open(scenario_path + ".pid", "w").write(str(os.getpid()))
+open(os.environ.get("PID_FILE", scenario_path + ".pid"), "w").write(str(os.getpid()))
 stream = None
 for step in scenario["steps"]:
     if step == "open":
@@ -136,6 +148,68 @@ class TestTimeoutsTests(unittest.TestCase):
         )
         self.assertEqual(result.returncode, 3, result.stderr)
 
+    def test_numbers_each_test_as_it_ends(self):
+        result = run_tests(
+            ["open", *started_run(test("Probe.first()"), test("Probe.second()")), *ran("Probe.first()"),
+             started("Probe.second()"), issue("Probe.second()"), ended("Probe.second()")]
+        )
+        lines = result.stdout.splitlines()
+        self.assertRegex(lines[0], r"^\[1\] ✔ Probe\.first\(\) \(\d+\.\d s\)$")
+        self.assertRegex(lines[1], r"^\[2\] ✘ Probe\.second\(\)")
+
+    def test_counts_a_known_issue_as_passing(self):
+        result = run_tests(
+            ["open", *started_run(test("Probe.known()")), started("Probe.known()"), issue("Probe.known()", known=True),
+             ended("Probe.known()")]
+        )
+        self.assertIn("[1] ✔ Probe.known()", result.stdout)
+
+    def test_numbers_a_parameterized_test_once(self):
+        test_id = "Probe.cases(n:)"
+        result = run_tests(
+            ["open", *started_run(test(test_id, parameterized=True)), started(test_id), started(test_id, case="1"),
+             ended(test_id, case="1"), started(test_id, case="2"), ended(test_id, case="2"), ended(test_id)]
+        )
+        self.assertEqual(result.stdout.splitlines(), [result.stdout.splitlines()[0]])
+        self.assertIn("[1] ✔ Probe.cases(n:)", result.stdout)
+
+    def test_numbers_each_test_of_a_skipped_suite(self):
+        suite = {"version": 0, "kind": "test", "payload": {"kind": "suite", "id": "Probe.Suite", "name": "Suite"}}
+        skipped = event("testSkipped")
+        skipped["payload"]["testID"] = "Probe.Suite"
+        result = run_tests(
+            ["open", *started_run(suite, test("Probe.Suite/one()"), test("Probe.Suite/two()")), skipped],
+        )
+        self.assertIn("[1] ↷ Probe.Suite/one() skipped", result.stdout)
+        self.assertIn("[2] ↷ Probe.Suite/two() skipped", result.stdout)
+
+    def test_numbers_the_tests_of_a_short_lived_test_process_after_a_followed_one(self):
+        result = run_tests(
+            ["open", *started_run(test("First.slow()", tags=[".timeout4s"])), started("First.slow()"), 2,
+             ended("First.slow()"), "close", "open", *started_run(test("Second.quick()")), *ran("Second.quick()")],
+            relayed=True,
+        )
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn("[1] ✔ First.slow()", result.stdout)
+        self.assertIn("[2] ✔ Second.quick()", result.stdout)
+        self.assertNotIn("[3]", result.stdout)
+
+    def test_counts_the_tests_swift_test_list_has_that_the_filters_pick(self):
+        listed = "A.Suite/one()\nA.Suite/two()\nA.Other/three()\nB.Suite/four()\n"
+        commands = []
+
+        def list_tests(command, **_):
+            commands.append(command)
+            return subprocess.CompletedProcess(command, 0, stdout=listed)
+
+        with unittest.mock.patch("subprocess.run", list_tests):
+            script = load_script()
+            self.assertEqual(script.count_tests(["swift", "test", "--skip-build", "--filter", "A\\.Suite"]), 2)
+            self.assertEqual(script.count_tests(["swift", "test", "--filter", "Suite", "--skip", "two"]), 2)
+            self.assertEqual(script.count_tests(["swift", "test"]), 4)
+            self.assertIsNone(script.count_tests([sys.executable, "stand-in.py"]))
+        self.assertEqual(commands[0], ["swift", "test", "list", "--skip-build"])
+
     def test_fails_when_no_test_run_shows_up_in_the_stream(self):
         result = run_tests([])
         self.assertNotEqual(result.returncode, 0)
@@ -205,6 +279,19 @@ def event(kind, test_id=None, case=None):
     if case is not None:
         payload["_testCase"] = {"id": f"case {case}", "displayName": case}
     return {"version": 0, "kind": "event", "payload": payload}
+
+
+def issue(test_id, known=False):
+    record = event("issueRecorded", test_id)
+    record["payload"]["issue"] = {"isKnown": known}
+    return record
+
+
+def load_script():
+    loader = importlib.machinery.SourceFileLoader("test_timeouts", str(SCRIPT))
+    module = importlib.util.module_from_spec(importlib.util.spec_from_loader(loader.name, loader))
+    loader.exec_module(module)
+    return module
 
 
 def started_run(*records):

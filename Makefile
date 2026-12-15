@@ -88,7 +88,8 @@ STRICT := scripts/no-warnings.sh
 # is buffered, and a run that hangs shows nothing of the tests since the last flush.
 UNBUFFERED := script -q /dev/null
 # Fails the run, loudly, when a test runs past TEST_SECONDS, or past the limit of a tag such as .timeout60s on it or its
-# suite: see scripts/test-timeouts.
+# suite: see scripts/test-timeouts. It prints each test as it ends, numbered, as "[12/578] ✔ Suite/test() (9.1 s)", in
+# place of swift test's own lines, which -q leaves out but for the issues and the run's summary.
 TEST_SECONDS ?= 15
 TIMED := scripts/test-timeouts --seconds $(TEST_SECONDS)
 
@@ -167,7 +168,7 @@ $(RELEASE_APP): $(APP)
 # reads when it plans a model again, comes out wrong in the tests rather than now and then in a long recording.
 test: $(TOOLS) $(SPEEXDSP)/lib/libspeexdsp.a $(if $(TESTS),,test-scripts)
 	$(STRICT) swift build $(SWIFTPM) --build-tests
-	MallocScribble=1 $(UNBUFFERED) $(TIMED) swift test $(SWIFTPM) --skip-build $(if $(TESTS),--filter '$(TESTS)') </dev/null
+	MallocScribble=1 $(UNBUFFERED) $(TIMED) swift test -q $(SWIFTPM) --skip-build $(if $(TESTS),--filter '$(TESTS)') </dev/null
 
 # The tests COPIES times at once, on one build, as make test runs them, such as to find a test that fails now and then:
 # make test-parallel COPIES=3 TESTS=RecordingTests. The recording tests record on made-up hardware (AUDIO_TESTS=virtual,
@@ -201,7 +202,7 @@ test-scripts:
 # recording tests run on the Mac's own audio, as on CI, unless AUDIO_TESTS says otherwise, so the captures count.
 coverage: coverage-build $(if $(TESTS),,test-scripts)
 	AUDIO_TESTS=$${AUDIO_TESTS:-real} COVERAGE_MIN=$(COVERAGE_MIN) COVERAGE_REPORT=$(COVERAGE_REPORT) scripts/coverage.sh "$$($(MAKE) -s coverage-bin)" \
-		$(UNBUFFERED) $(TIMED) swift test --skip-build $(COVERAGE_FLAGS) $(if $(TESTS),--filter '$(TESTS)') </dev/null
+		$(UNBUFFERED) $(TIMED) swift test -q --skip-build $(COVERAGE_FLAGS) $(if $(TESTS),--filter '$(TESTS)') </dev/null
 
 coverage-build: $(SOURCES) $(SPEAKER_MODEL_FILES) $(BUILD)/TotalRecall/Info.plist $(SPEEXDSP)/lib/libspeexdsp.a
 	$(STRICT) swift build --build-tests $(COVERAGE_FLAGS)

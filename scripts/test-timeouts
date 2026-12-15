@@ -18,6 +18,9 @@ no test's time until no more are running, and calls the tests stuck only once no
 It fails as loudly when it can't keep the time limits, rather than letting the tests run unwatched: when no test run
 shows up in the stream, the stream is another version than it reads, or a timeout tag doesn't read as one.
 
+As each test ends it prints how far the run has got, as "[12/578] ✔ Suite/test() (9.1 s)": out of the tests swift test
+list has, those --filter picks and --skip leaves, or out of no total for another command than swift test.
+
 Usage: scripts/test-timeouts [--seconds SECONDS] [--width TESTS] swift test [ARGUMENTS...]
 """
 
@@ -82,11 +85,18 @@ class Running:
     are stuck when none starts or ends for as long as the longest limit among them.
     """
 
-    def __init__(self, default_seconds, width):
+    def __init__(self, default_seconds, width, total=None):
         self.default_seconds = default_seconds
         self.width = width
+        self.total = total
         self.tests = {}
         self.suites = set()
+        # The tests done, when each test started, and those with an issue, for the progress.
+        self.done = 0
+        self.started_at = {}
+        self.failed = set()
+        # Every line read, as swift test copies a test process's file into the stream it was asked for, once it ends.
+        self.seen = set()
         # (test ID, case ID or None) -> (since, the case's name or None)
         self.running = {}
         self.runs = 0
@@ -100,7 +110,8 @@ class Running:
         lines = (self.pending.get(source, b"") + data).split(b"\n")
         self.pending[source] = lines.pop()
         for line in lines:
-            if line.strip():
+            if line.strip() and line not in self.seen:
+                self.seen.add(line)
                 self.handle(json.loads(line), now)
 
     def handle(self, record, now):
@@ -119,6 +130,12 @@ class Running:
                 self.runs += 1
             elif kind in ("testStarted", "testEnded", "testCaseStarted", "testCaseEnded"):
                 self.handle_test_event(kind, payload, now)
+            elif kind == "testSkipped":
+                self.skipped(payload["testID"])
+            elif kind == "issueRecorded" and "testID" in payload:
+                issue = payload.get("issue", {})
+                if not issue.get("isKnown") and issue.get("_severity", issue.get("severity")) != "warning":
+                    self.failed.add(payload["testID"])
 
     def handle_test_event(self, kind, payload, now):
         test_id = payload["testID"]
@@ -127,6 +144,11 @@ class Running:
         test = self.tests.get(test_id)
         if test is None:
             raise StreamError(f"{kind} for {test_id}, a test the stream never described")
+        if kind == "testStarted":
+            self.started_at[test_id] = now
+        elif kind == "testEnded":
+            mark = "✘" if test_id in self.failed else "✔"
+            self.progress(f"{mark} {test.name} ({now - self.started_at.pop(test_id, now):.1f} s)")
         # A parameterized test's cases are timed each, any other test as a whole.
         is_case = kind.startswith("testCase")
         if is_case != test.is_parameterized:
@@ -144,6 +166,20 @@ class Running:
         if self.crowded():
             self.crowded_at = now
         self.changed_at = now
+
+    def skipped(self, test_id):
+        """A skipped test, or each test of a skipped suite."""
+        if test_id in self.suites:
+            for test in self.tests.values():
+                if test.id.startswith(test_id + "/"):
+                    self.progress(f"↷ {test.name} skipped")
+        elif test_id in self.tests:
+            self.progress(f"↷ {self.tests[test_id].name} skipped")
+
+    def progress(self, message):
+        self.done += 1
+        total = f"/{max(self.total, self.done)}" if self.total is not None else ""
+        print(f"[{self.done}{total}] {message}", flush=True)
 
     def crowded(self):
         return len(self.running) > self.width
@@ -224,6 +260,7 @@ def main(arguments):
 
 
 def run(command, seconds, width):
+    total = count_tests(command)
     with tempfile.TemporaryDirectory(prefix=f"{NAME}.") as directory:
         stream = os.path.join(directory, "events")
         os.mkfifo(stream)
@@ -243,11 +280,42 @@ def run(command, seconds, width):
             )
             bundles = BundleStreams(process.pid, stream)
             try:
-                return watch(process, descriptor, bundles, Running(seconds, width), directory)
+                return watch(process, descriptor, bundles, Running(seconds, width, total), directory)
             finally:
                 bundles.close()
         finally:
             os.close(descriptor)
+
+
+def count_tests(command):
+    """How many tests `command` runs, if it is swift test: those swift test list has on the same build, which --filter
+    picks and --skip leaves, as regular expressions searched in "Module.Suite/test()". None for another command, or
+    when the list can't be had."""
+    if command[:2] != ["swift", "test"]:
+        return None
+    arguments, picked, left = [], [], []
+    rest = command[2:]
+    while rest:
+        if rest[0] in ("--filter", "--skip") and len(rest) > 1:
+            (picked if rest[0] == "--filter" else left).append(rest[1])
+            rest = rest[2:]
+        else:
+            arguments.append(rest[0])
+            rest = rest[1:]
+    listed = subprocess.run(
+        ["swift", "test", "list", *arguments], capture_output=True, text=True, stdin=subprocess.DEVNULL
+    )
+    if listed.returncode != 0:
+        return None
+    try:
+        return sum(
+            1
+            for name in listed.stdout.split()
+            if (not picked or any(re.search(pattern, name) for pattern in picked))
+            and not any(re.search(pattern, name) for pattern in left)
+        )
+    except re.error:
+        return None
 
 
 def watch(process, descriptor, bundles, running, directory):
@@ -258,11 +326,9 @@ def watch(process, descriptor, bundles, running, directory):
             readable, _, _ = select.select([descriptor], [], [], 0 if exited else 0.25)
             now = time.monotonic()
             if readable:
-                data = os.read(descriptor, 1 << 16)
-                # Once a test process's own file is followed, what is copied from it here, later, is read already. One
-                # too short-lived to be found was over too soon to be stuck.
-                if not bundles.files:
-                    running.feed(data, now)
+                # What is copied here from a test process's own file once it ends is read already if the file was
+                # followed, and is all there is of one too short-lived to be found.
+                running.feed(os.read(descriptor, 1 << 16), now)
             bundles.look(now)
             for path, data in bundles.read():
                 running.feed(data, now, path)
