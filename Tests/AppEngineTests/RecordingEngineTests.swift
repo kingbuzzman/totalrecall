@@ -65,10 +65,12 @@ struct RecordingEngineTests {
         #expect(FileManager.default.fileExists(atPath: rig.meetingFolder.appending(path: "rec.m4a").path))
     }
 
-    /// As Continue does: the same meeting recorded again goes beside the first recording, not over it.
+    /// As Continue does: the same meeting recorded again goes beside the first recording, not over it. Without speech
+    /// recognition, as on GitHub's machines, a transcript stops short and leaves no file behind.
     @Test func recordsAMeetingAgainBesideItsFirstRecording() async throws {
         let rig = try EngineRig()
 
+        var transcribed = true
         for _ in 1...2 {
             let id = rig.start(format: .caf)
             try await rig.events.waitFor("recording \(id) to start", of: id) {
@@ -76,10 +78,13 @@ struct RecordingEngineTests {
             }
             try await Task.sleep(for: .seconds(2))
             try await rig.stopAndFinish(id)
+            let finished = rig.events.of(id).contains { if case .transcriptFinished(nil) = $0 { true } else { false } }
+            transcribed = transcribed && finished
         }
 
         let files = try FileManager.default.contentsOfDirectory(atPath: rig.meetingFolder.path).sorted()
-        #expect(files == ["rec-2.caf", "rec.caf", "transcript-2.txt", "transcript.txt"], "\(files)")
+        let transcripts = transcribed ? ["transcript-2.txt", "transcript.txt"] : []
+        #expect(files == ["rec-2.caf", "rec.caf"] + transcripts, "\(files)")
     }
 
     @Test func recordsTheSystemInputWhenThePreferredMicrophoneIsNotConnected() async throws {
