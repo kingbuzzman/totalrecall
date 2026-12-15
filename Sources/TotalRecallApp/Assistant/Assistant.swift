@@ -14,40 +14,17 @@ import os
 /// pointer is over it, so that it can be read, as Settings says (see AssistantDisplay.swift). An agent that fails says
 /// why in the window and is tried again, less often the longer it keeps failing.
 ///
+/// Both are told first what You says of themself in Settings, and the careful one the earlier calls of the same
+/// meeting, read from the recordings folder as the recording starts (see EarlierCalls.swift), so that they know what
+/// You would know walking in: either may say a word to You alone, such as that what You just said is not what an
+/// earlier call said, or to let someone finish. The careful one also lists what You promised, which, with what the
+/// call was about, is left next to the transcript as the recording stops (see AssistantNotes.swift).
+///
 /// None of it touches the recording, which goes on on queues of its own whatever the assistant does: the agents are
 /// processes of their own, started, fed and read on threads of their own (see AgentSession.swift); a crash or a hang of
 /// theirs is only a turn that failed. All the main thread does is keep track of the turns, and show their answers.
 @MainActor @Observable
 final class Assistant {
-    /// What Settings › Assistant says: whether it is on, which agent, with which models, told what.
-    struct Configuration: Equatable {
-        var isOn: Bool
-        var agent: AssistantAgent
-        var flashModel: String?
-        var carefulModel: String?
-        var topicPrompt: String
-        var repliesPrompt: String
-        var pace: AssistantPace
-        var keepsTopic: Bool
-
-        static var current: Configuration {
-            Configuration(
-                isOn: AppSettings.assistantIsOn,
-                agent: AppSettings.assistantAgent,
-                flashModel: AppSettings.assistantModel(for: .flash),
-                carefulModel: AppSettings.assistantModel(for: .careful),
-                topicPrompt: AppSettings.assistantTopicPrompt,
-                repliesPrompt: AppSettings.assistantRepliesPrompt,
-                pace: AppSettings.assistantPace,
-                keepsTopic: AppSettings.assistantKeepsTopic
-            )
-        }
-
-        func model(for tier: AssistantTier) -> String? {
-            tier == .flash ? flashModel : carefulModel
-        }
-    }
-
     /// What its agents said, and what of it shows, until it may change.
     private(set) var display = AssistantDisplay()
     /// What it shows, and which agent last wrote it.
@@ -98,24 +75,28 @@ final class Assistant {
     @ObservationIgnored private var executable: AgentExecutable.Found?
     @ObservationIgnored private var found: [AssistantAgent: AgentExecutable.Found] = [:]
     @ObservationIgnored private var finding: Task<Void, Never>?
+    /// The meeting being recorded: its earlier calls, and where its notes go (see MeetingContext.swift).
+    @ObservationIgnored private var meeting = MeetingContext()
     /// The careful agent's last answer, until the flash one is told it.
     @ObservationIgnored private var carefulReading: AssistantAdvice?
     /// Shows what waits to, once its hold ends.
     @ObservationIgnored private var refreshing: Task<Void, Never>?
 
-    /// Follows the recording, transcribed in `language`: from its start, until it stops.
-    func follow(_ state: AppModel.State, language: String) {
+    /// Follows the recording of `meeting`, by name, into its folder, transcribed in `language`: from its start, until
+    /// it stops.
+    func follow(_ state: AppModel.State, language: String, meeting: (name: String, directory: URL)? = nil) {
         switch state {
-        case .starting: begin(in: language)
+        case .starting: begin(in: language, meeting: meeting)
         case .idle: end()
         case .recording: break
         }
     }
 
-    /// Starts following a recording, from its start, transcribed in `language`, if the assistant is on.
-    func begin(in language: String) {
+    /// Starts following a recording of `meeting`, from its start, transcribed in `language`, if the assistant is on.
+    func begin(in language: String, meeting: (name: String, directory: URL)? = nil) {
         end()
         self.language = language
+        self.meeting = MeetingContext(name: meeting?.name ?? "", directory: meeting?.directory)
         lines = []
         live = []
         display = AssistantDisplay()
@@ -125,8 +106,9 @@ final class Assistant {
         isShown = true
     }
 
-    /// Stops following the recording, and hides.
+    /// Stops following the recording, leaving its notes next to its transcript, and hides.
     func end() {
+        if isRunning, configuration.savesNotes { meeting.saveNotes(of: display) }
         stopAgents()
         isRunning = false
         isShown = false
@@ -144,6 +126,11 @@ final class Assistant {
         stopAgents()
         start()
         if !wasRunning { isShown = true }
+    }
+
+    /// The recording's transcript is written at `url`: its notes go next to it.
+    func transcriptStarted(_ url: URL) {
+        meeting.transcript = url
     }
 
     /// Hears what the recording's transcript says, and asks the agents about it.
@@ -172,12 +159,14 @@ final class Assistant {
         runners = Dictionary(
             uniqueKeysWithValues: AssistantTier.allCases.map { ($0, Runner(tier: $0, pace: configuration.pace)) }
         )
+        if configuration.readsEarlierCalls { meeting.readEarlierCalls { [weak self] in self?.askAll() } }
         find(configuration.agent)
     }
 
     private func stopAgents() {
         finding?.cancel()
         finding = nil
+        meeting.stopReading()
         for runner in runners.values { runner.startOver() }
         runners = [:]
         executable = nil
@@ -222,6 +211,7 @@ final class Assistant {
     /// when it was asked too lately, once it may be again.
     private func ask(_ runner: Runner) {
         guard isRunning, isShown, let executable, runner.session?.isBusy != true,
+            runner.tier == .flash || !(configuration.readsEarlierCalls && meeting.isReadingEarlierCalls),
             runner.feed.hasNews(lines: lines, live: live)
         else { return }
         let wait = runner.pacing.wait(at: Date())
@@ -251,7 +241,16 @@ final class Assistant {
         let fresh = !session.remembers
         let careful = tier == .flash ? carefulReading : nil
         let topic = tier == .careful && configuration.keepsTopic ? display.latest.advice.recap : nil
-        guard let message = runner.feed.next(lines: lines, live: live, careful: careful, topic: topic, fresh: fresh)
+        let context = meeting.context(for: tier, as: configuration)
+        guard
+            let message = runner.feed.next(
+                lines: lines,
+                live: live,
+                careful: careful,
+                topic: topic,
+                context: context,
+                fresh: fresh
+            )
         else { return }
         if careful != nil { carefulReading = nil }
         runner.pacing.asked(at: Date())

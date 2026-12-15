@@ -45,6 +45,9 @@ enum AppSettings {
         static let assistantHoldSeconds = "assistantHoldSeconds"
         static let assistantHoldsWhileRead = "assistantHoldsWhileRead"
         static let assistantKeepsTopic = "assistantKeepsTopic"
+        static let assistantAboutYou = "assistantAboutYou"
+        static let assistantReadsEarlierCalls = "assistantReadsEarlierCalls"
+        static let assistantSavesNotes = "assistantSavesNotes"
         static let settingsHeight = "settingsHeight"
     }
 
@@ -132,6 +135,21 @@ enum AppSettings {
     static var assistantRepliesPrompt: String {
         (file[Key.assistantRepliesPrompt] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines).nonEmpty
             ?? AssistantPrompt.defaultReplies
+    }
+
+    /// What You says of themself for the assistant's agents to know, as set in Settings › Assistant; nothing unless set.
+    static var assistantAboutYou: String {
+        (file[Key.assistantAboutYou] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+    }
+
+    /// Whether the assistant's careful agent reads the earlier calls of the meeting first; on unless turned off.
+    static var assistantReadsEarlierCalls: Bool {
+        flag(Key.assistantReadsEarlierCalls, unset: true)
+    }
+
+    /// Whether the assistant leaves its notes of a call next to its transcript; on unless turned off.
+    static var assistantSavesNotes: Bool {
+        flag(Key.assistantSavesNotes, unset: true)
     }
 
     /// The model the assistant's `tier` runs: as set, else the agent's own for it.

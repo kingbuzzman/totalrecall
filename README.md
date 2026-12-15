@@ -114,7 +114,14 @@ need icalbuddy.
   least 10 seconds, and nothing changes while the pointer is over it; a dot says a newer one waits. Settings ›
   Assistant › Updates changes each of these, down to replies as the words come in, written out as they come. The
   agents run as processes of their own, off the app's main thread: one that fails or hangs
-  is stopped and tried again, and says why in the window; the recording never waits for it.
+  is stopped and tried again, and says why in the window; the recording never waits for it. It knows what you would know
+  walking in: what you tell it about yourself in Settings › Assistant › Instructions › About you, and the transcripts
+  of the earlier calls of the same meeting (the same name on the same calendar in the last 14 days, and any already in
+  its folder), which the careful one reads first. Either may then give you a note, for you alone: that what you just
+  said isn't what was said on an earlier call, to let someone finish rather than reply, or what you meant to bring up.
+  The careful one lists what you promised on the call; the clock button shows that list too, and as the recording
+  stops it goes, with what the call was about, in `assistant-notes.md` next to the transcript. Settings › Assistant ›
+  Context turns off reading the earlier calls, or saving the notes.
 - A notification says when a recording starts and when it's saved. Click the "saved" one to show the file in Finder.
   Some have buttons, under Options: **Record Now** and **Skip** on a meeting about to start, **Stop Recording** on a
   recording that started, **Try Again** when one could not start, and **Open Transcript** and **Restore Recording**

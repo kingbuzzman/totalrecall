@@ -15,9 +15,12 @@ struct AssistantSettings: View {
     @Setting(AppSettings.Key.assistantHoldSeconds) private var holdSeconds = AppSettings.defaultAssistantHoldSeconds
     @Setting(AppSettings.Key.assistantHoldsWhileRead) private var holdsWhileRead = true
     @Setting(AppSettings.Key.assistantKeepsTopic) private var keepsTopic = true
+    @Setting(AppSettings.Key.assistantReadsEarlierCalls) private var readsEarlierCalls = true
+    @Setting(AppSettings.Key.assistantSavesNotes) private var savesNotes = true
     /// The instructions being edited, until applied: changing them starts the agents afresh, so not at each key.
     @State private var topicDraft: String?
     @State private var repliesDraft: String?
+    @State private var aboutYouDraft: String?
     /// How each model did when last tried, until it is tried again; and those being tried, by which try, so that only
     /// the last try of each shows.
     @State private var checked: [AssistantTier: AssistantCheck.Outcome] = [:]
@@ -131,10 +134,16 @@ struct AssistantSettings: View {
                     title: "What to say next",
                     text: draft($repliesDraft, saved: AppSettings.assistantRepliesPrompt)
                 )
+                InstructionsEditor(
+                    title: "About you",
+                    text: draft($aboutYouDraft, saved: AppSettings.assistantAboutYou)
+                )
                 HStack {
                     Text(
-                        "The app adds the rest: the transcript, the language of the call, which the answers are "
-                            + "written in, and the form they take. Applying starts the agents afresh."
+                        "About you is what the agents know of you walking in: your name, role and team, what you're "
+                            + "working on, how you like to talk. The app adds the rest: the transcript, the language "
+                            + "of the call, which the answers are written in, and the form they take. Applying starts "
+                            + "the agents afresh."
                     )
                     .font(.caption)
                     .foregroundStyle(.secondary)
@@ -146,6 +155,7 @@ struct AssistantSettings: View {
                         topicDraft = nil
                         repliesDraft = nil
                     }
+                    .help("Restores the topic and what to say next; leaves About you as it is")
                     .disabled(
                         topicDraft == nil && repliesDraft == nil
                             && AppSettings.assistantTopicPrompt == AssistantPrompt.defaultTopic
@@ -154,12 +164,36 @@ struct AssistantSettings: View {
                     Button("Apply") {
                         if let topicDraft { AppSettings.file[AppSettings.Key.assistantTopicPrompt] = topicDraft }
                         if let repliesDraft { AppSettings.file[AppSettings.Key.assistantRepliesPrompt] = repliesDraft }
+                        if let aboutYouDraft { AppSettings.file[AppSettings.Key.assistantAboutYou] = aboutYouDraft }
                         topicDraft = nil
                         repliesDraft = nil
+                        aboutYouDraft = nil
                     }
-                    .disabled(topicDraft == nil && repliesDraft == nil)
+                    .disabled(topicDraft == nil && repliesDraft == nil && aboutYouDraft == nil)
                     .keyboardShortcut(.defaultAction)
                 }
+            }
+            .disabled(!isOn)
+            Section("Context") {
+                Toggle("Read earlier calls of the same meeting", isOn: $readsEarlierCalls)
+                Text(
+                    "As a recording starts, the careful agent reads the transcripts of meetings of the same name on "
+                        + "the same calendar from the last 14 days, and any already in the meeting's folder, such as "
+                        + "when you continue one: the latest four, up to about an hour of talk. It uses them as you'd "
+                        + "remember them, and warns you if what you say isn't what was said then. They're sent to the "
+                        + "agent as the transcript is."
+                )
+                .font(.caption)
+                .foregroundStyle(.secondary)
+                .fixedSize(horizontal: false, vertical: true)
+                Toggle("Save its notes next to the transcript", isOn: $savesNotes)
+                Text(
+                    "As the recording stops, what you promised to do on the call, and what it was about as it went, "
+                        + "go in assistant-notes.md in the meeting's folder."
+                )
+                .font(.caption)
+                .foregroundStyle(.secondary)
+                .fixedSize(horizontal: false, vertical: true)
             }
             .disabled(!isOn)
             Section("Updates") {

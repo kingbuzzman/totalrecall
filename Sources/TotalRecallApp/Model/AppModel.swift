@@ -14,7 +14,11 @@ import os
 /// recorded; it never stops a recording itself.
 @MainActor @Observable
 final class AppModel {
-    private(set) var state = State.idle { didSet { assistant.follow(state, language: transcriptLanguage) } }
+    private(set) var state = State.idle {
+        didSet {
+            assistant.follow(state, language: transcriptLanguage, meeting: meeting.map { ($0.name, $0.directory) })
+        }
+    }
     /// The meeting being recorded, or the last one, which Continue records into again.
     var meeting: Meeting?
     /// The transcript of the latest recording so far, line by line, and the words still being recognized.
@@ -270,6 +274,7 @@ final class AppModel {
             if isLatest { usesVoiceProcessing = isOn }
         case .transcriptStarted(let url):
             transcriptsBeingWritten.started(url, by: id)
+            if isLatest { assistant.transcriptStarted(url) }
             if isLatest, shown.opened == nil { shown.file = url }
         case .transcriptFinished(let error):
             transcriptsBeingWritten.finished(by: id)

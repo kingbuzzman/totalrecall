@@ -518,7 +518,11 @@ struct AssistantPromptTests {
             keepsTopic: false
         )
 
-        #expect(careful.contains("RECAP: the topic\nREPLY: a reply"))
+        #expect(careful.contains("RECAP: the topic\nNOTE: a word for You, if any\nREPLY: a reply"))
+        #expect(careful.contains("TODO: a promise"))
+        #expect(flash.contains("NOTE: a word for You, if any\nREPLY: a reply"))
+        #expect(!flash.contains("TODO"))
+        #expect(flash.contains("let them finish"))
         #expect(careful.contains("The topic: The agenda item."))
         #expect(careful.contains("The replies: Short ones."))
         #expect(!flash.contains("RECAP"))

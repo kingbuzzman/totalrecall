@@ -37,12 +37,14 @@ package struct AssistantFeed: Sendable {
     /// The next turn, counted as told; nil when there is nothing new. `fresh` when the agent remembers no turn before,
     /// as it is told the latest of the call; otherwise, only what came since. A call with fewer lines than it was told
     /// started over, and is told afresh. `careful` is the careful reading, for the quick agent; `topic`, the topic it
-    /// gave last, for the careful one to keep.
+    /// gave last, for the careful one to keep; `context`, what it is to know before the call, which a turn told afresh
+    /// starts with.
     package mutating func next(
         lines: [TranscriptLine],
         live: [TranscriptLine],
         careful: AssistantAdvice?,
         topic: String? = nil,
+        context: AssistantContext = AssistantContext(),
         fresh: Bool
     ) -> String? {
         guard hasNews(lines: lines, live: live) || fresh else { return nil }
@@ -52,7 +54,14 @@ package struct AssistantFeed: Sendable {
         guard !told.isEmpty || !live.isEmpty else { return nil }
         heardLines = lines.count
         heardLive = live
-        return AssistantPrompt.turn(fresh: fresh, lines: told, live: live, careful: careful, topic: topic)
+        return AssistantPrompt.turn(
+            fresh: fresh,
+            lines: told,
+            live: live,
+            careful: careful,
+            topic: topic,
+            context: context
+        )
     }
 
     /// Forgets what it was told, so the next turn tells it afresh.

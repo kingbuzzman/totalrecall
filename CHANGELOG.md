@@ -53,6 +53,9 @@ Each release's notes on GitHub come from its section here (see `.github/workflow
 - Assistant: a model is a version (`claude-sonnet-5-5`) or a family's latest (`sonnet`), typed or picked from a list.
 - Assistant: it answers in the call's language; what the topic and replies say is editable in Settings › Assistant.
 - Assistant: it changes less, to be read: replies once a sentence ends, each shown whole for at least 10 s, still under the pointer, the topic in the same words; each is a setting in Settings › Assistant › Updates.
+- Assistant: it reads the earlier calls of the same meeting first, and what you tell it about yourself in Settings › Assistant, as you'd remember them walking in.
+- Assistant: a note for you alone says when what you just said isn't what an earlier call said, when to let someone finish rather than reply, or what you meant to bring up.
+- Assistant: it lists what you promised on the call, and as the recording stops saves that and what the call was about in `assistant-notes.md`, next to the transcript.
 
 ## 0.7.0
 

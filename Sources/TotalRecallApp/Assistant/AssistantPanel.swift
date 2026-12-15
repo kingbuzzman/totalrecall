@@ -218,6 +218,13 @@ private struct AssistantView: View {
                 }
                 agentStatus(.flash, symbol: "bolt.fill", name: "Flash")
                 agentStatus(.careful, symbol: "checkmark.seal.fill", name: "Careful")
+                if !assistant.showsHistory, !assistant.advice.todos.isEmpty {
+                    Label("\(assistant.advice.todos.count)", systemImage: "checklist")
+                        .font(.system(size: 10))
+                        .monospacedDigit()
+                        .foregroundStyle(.secondary)
+                        .help("Things you promised on the call: the clock button lists them")
+                }
                 Button {
                     assistant.showsHistory.toggle()
                 } label: {
@@ -226,7 +233,9 @@ private struct AssistantView: View {
                 .buttonStyle(.plain)
                 .foregroundStyle(assistant.showsHistory ? AnyShapeStyle(.tint) : AnyShapeStyle(.secondary))
                 .help(
-                    assistant.showsHistory ? "Hide what the call has been about" : "Show what the call has been about"
+                    assistant.showsHistory
+                        ? "Hide your to-dos and what the call has been about"
+                        : "Show your to-dos and what the call has been about"
                 )
                 Button {
                     assistant.isShown = false
@@ -254,7 +263,7 @@ private struct AssistantView: View {
                 }
             if assistant.showsHistory {
                 Divider()
-                heading("Earlier")
+                heading(assistant.advice.todos.isEmpty ? "Earlier" : "To do, and earlier")
                 history
             } else {
                 Spacer(minLength: 0)
@@ -285,6 +294,13 @@ private struct AssistantView: View {
                 .font(.system(size: 13, weight: .semibold))
                 .foregroundStyle(assistant.advice.recap.isEmpty ? .secondary : .primary)
                 .fixedSize(horizontal: false, vertical: true)
+            if !assistant.advice.note.isEmpty {
+                Label(assistant.advice.note, systemImage: "exclamationmark.bubble.fill")
+                    .font(.system(size: 12, weight: .medium))
+                    .foregroundStyle(.tint)
+                    .fixedSize(horizontal: false, vertical: true)
+                    .help("For you only, not to say")
+            }
             Divider()
             heading("You could say")
             ForEach(Array(assistant.advice.replies.enumerated()), id: \.offset) { _, reply in
@@ -298,10 +314,18 @@ private struct AssistantView: View {
         .animation(.easeInOut(duration: 0.25), value: assistant.advice)
     }
 
-    /// What the call has been about, latest first, each with the time it was.
+    /// What You promised to do, then what the call has been about, latest first, each with the time it was.
     private var history: some View {
         ScrollView {
             LazyVStack(alignment: .leading, spacing: 6) {
+                if !assistant.advice.todos.isEmpty {
+                    ForEach(Array(assistant.advice.todos.enumerated()), id: \.offset) { _, todo in
+                        Label(todo, systemImage: "circle")
+                            .font(.system(size: 11))
+                            .fixedSize(horizontal: false, vertical: true)
+                    }
+                    Divider()
+                }
                 ForEach(assistant.history.entries.reversed()) { entry in
                     HStack(alignment: .firstTextBaseline, spacing: 8) {
                         Text(entry.time.shortTime)
